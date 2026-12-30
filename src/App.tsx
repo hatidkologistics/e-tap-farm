@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { supabase } from "./lib/supabase";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import { audioEngine, MusicMode } from "./lib/audioEngine";
 import { getCurrentUserProfile, isSuperAdmin } from "./lib/adminGuard";
 import { SplashScreen } from "./components/SplashScreen";
@@ -55,6 +55,8 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
     supabase.auth.getSession().then(async ({ data }) => {
       const authed = Boolean(data.session);
       setIsAuthed(authed);
@@ -87,6 +89,31 @@ export default function App() {
     audioEngine.setMode("game_bgm");
     setShowSplash(false);
   };
+
+  if (!isSupabaseConfigured) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+        <section
+          role="alert"
+          className="w-full max-w-xl rounded-2xl border border-amber-500/40 bg-slate-900 p-6 shadow-2xl"
+        >
+          <h1 className="text-xl font-extrabold text-amber-300">Supabase configuration required</h1>
+          <p className="mt-3 text-sm text-slate-200">
+            The app is running, but it cannot connect to Supabase until both Vite environment
+            variables are set.
+          </p>
+          <ul className="mt-4 list-inside list-disc space-y-1 font-mono text-sm text-amber-200">
+            <li>VITE_SUPABASE_URL</li>
+            <li>VITE_SUPABASE_ANON_KEY</li>
+          </ul>
+          <p className="mt-4 text-xs text-slate-400">
+            Add these values in Vercel Project Settings → Environment Variables, then redeploy.
+            Use the project URL and publishable/anon key from Supabase; never use a service_role key.
+          </p>
+        </section>
+      </main>
+    );
+  }
 
   if (showSplash || !sessionReady) {
     return <SplashScreen onEnter={handleEnterFromSplash} />;
