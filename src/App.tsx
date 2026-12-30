@@ -1,8 +1,21 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "./lib/supabase";
 import { audioEngine, MusicMode } from "./lib/audioEngine";
+import { getCurrentUserProfile, isSuperAdmin } from "./lib/adminGuard";
 import { SplashScreen } from "./components/SplashScreen";
 import { AuthScreen } from "./components/AuthScreen";
+import { AudioPlayerBar } from "./components/AudioPlayerBar";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { LayoutHUD } from "./components/LayoutHUD";
+import { LiveChatBox } from "./components/LiveChatBox";
+import { FarmPage } from "./pages/FarmPage";
+import { CityPage } from "./pages/CityPage";
+import { MarketPage } from "./pages/MarketPage";
+import { EventsPage } from "./pages/EventsPage";
+import { WalletPage } from "./pages/WalletPage";
+import { FriendVisitPage } from "./pages/FriendVisitPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { AdminDashboard } from "./pages/AdminDashboard";
 
 interface AppUpdate {
   version_code: string;
@@ -15,20 +28,44 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [sessionReady, setSessionReady] = useState(false);
   const [isAuthed, setIsAuthed] = useState(false);
+  const [adminAccess, setAdminAccess] = useState(false);
+  const [tab, setTab] = useState("farm");
   const [musicMode, setMusicMode] = useState<MusicMode>("game_bgm");
+  const [wallet, setWallet] = useState({ coins: 0, reward_credits: 0, bvs: 0 });
   const [latestUpdate, setLatestUpdate] = useState<AppUpdate | null>(null);
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(
     localStorage.getItem("etap_dismissed_update")
   );
 
+  const hydrateUser = async () => {
+    const prof = await getCurrentUserProfile();
+    setAdminAccess(isSuperAdmin(prof));
+    if (prof) {
+      const { data: w } = await supabase
+        .from("wallets")
+        .select("coins,reward_credits")
+        .eq("user_id", prof.id)
+        .maybeSingle();
+      setWallet({
+        coins: Number(w?.coins || 0),
+        reward_credits: Number(w?.reward_credits || 0),
+        bvs: 0,
+      });
+    }
+  };
+
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setIsAuthed(Boolean(data.session));
+    supabase.auth.getSession().then(async ({ data }) => {
+      const authed = Boolean(data.session);
+      setIsAuthed(authed);
+      if (authed) await hydrateUser();
       setSessionReady(true);
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setIsAuthed(Boolean(session));
+    const { data: sub } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      const authed = Boolean(session);
+      setIsAuthed(authed);
+      if (authed) await hydrateUser();
     });
 
     supabase
@@ -51,75 +88,73 @@ export default function App() {
     setShowSplash(false);
   };
 
-  const handleMusicSwitch = (mode: MusicMode) => {
-    setMusicMode(mode);
-    audioEngine.setMode(mode);
-  };
-
-  const dismissUpdate = () => {
-    if (!latestUpdate || latestUpdate.is_mandatory) return;
-    localStorage.setItem("etap_dismissed_update", latestUpdate.version_code);
-    setDismissedVersion(latestUpdate.version_code);
-  };
-
   if (showSplash || !sessionReady) {
     return <SplashScreen onEnter={handleEnterFromSplash} />;
   }
 
   if (!isAuthed) {
-    return <AuthScreen onSuccess={() => setIsAuthed(true)} />;
+    return (
+      <AuthScreen
+        onSuccess={async () => {
+          setIsAuthed(true);
+          await hydrateUser();
+        }}
+      />
+    );
   }
 
-  const showUpdateBanner =
+  const showUpdate =
     latestUpdate && (latestUpdate.is_mandatory || dismissedVersion !== latestUpdate.version_code);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-20">
-      {showUpdateBanner && latestUpdate && (
-        <div className="bg-amber-500 text-slate-950 px-4 py-3 text-xs flex items-center justify-between gap-3">
-          <div>
-            <strong>Update {latestUpdate.version_code}: {latestUpdate.title}</strong> — {latestUpdate.summary}
-          </div>
-          {!latestUpdate.is_mandatory && (
-            <button onClick={dismissUpdate} className="font-bold underline shrink-0">
-              OK
-            </button>
-          )}
-        </div>
+    <div className="min-h-screen bg-slate-950 text-slate-100 pb-10">
+      {showUpdate && latestUpdate && (
+        <UpdateBanner
+          versionCode={latestUpdate.version_code}
+          title={latestUpdate.title}
+          summary={latestUpdate.summary}
+          isMandatory={latestUpdate.is_mandatory}
+          onDismiss={() => {
+            localStorage.setItem("etap_dismissed_update", latestUpdate.version_code);
+            setDismissedVersion(latestUpdate.version_code);
+          }}
+        />
       )}
 
-      <header className="p-4 border-b border-slate-800 flex items-center justify-between">
-        <span className="font-extrabold text-amber-400">E-TAP FARM</span>
-        <div className="flex items-center gap-1.5 text-xs">
-          <button
-            onClick={() => handleMusicSwitch("game_bgm")}
-            className={`px-2.5 py-1 rounded-lg ${musicMode === "game_bgm" ? "bg-amber-500 text-slate-950 font-bold" : "bg-slate-800"}`}
-          >
-            BGM
-          </button>
-          <button
-            onClick={() => handleMusicSwitch("playlist")}
-            className={`px-2.5 py-1 rounded-lg ${musicMode === "playlist" ? "bg-amber-500 text-slate-950 font-bold" : "bg-slate-800"}`}
-          >
-            Playlist
-          </button>
-          <button
-            onClick={() => handleMusicSwitch("muted")}
-            className={`px-2.5 py-1 rounded-lg ${musicMode === "muted" ? "bg-rose-500 text-white font-bold" : "bg-slate-800"}`}
-          >
-            Mute
-          </button>
+      <div className="max-w-xl mx-auto p-4 space-y-4">
+        <div className="flex items-center justify-between">
+          <h1 className="font-extrabold text-amber-400 text-lg">E-TAP FARM</h1>
+          {adminAccess && <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">SUPER ADMIN</span>}
         </div>
-      </header>
 
-      <main className="p-4 space-y-4">
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4">
-          <h2 className="font-bold text-amber-300">Handa na ang Core Shell</h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Naka-wire na ang Splash view, Auth (Gmail + SIM OTP + 👁️ + Forgot), Update Banner, at Dual Audio Engine.
-          </p>
-        </div>
-      </main>
+        <AudioPlayerBar
+          mode={musicMode}
+          onChangeMode={(m) => {
+            setMusicMode(m);
+            audioEngine.setMode(m);
+          }}
+        />
+
+        <LayoutHUD
+          coins={wallet.coins}
+          rewardCredits={wallet.reward_credits}
+          bvs={wallet.bvs}
+          isSuperAdmin={adminAccess}
+          activeTab={tab}
+          onSelectTab={setTab}
+        />
+
+        {tab === "farm" && <FarmPage />}
+        {tab === "city" && <CityPage />}
+        {tab === "market" && <MarketPage />}
+        {tab === "events" && <EventsPage />}
+        {tab === "wallet" && <WalletPage />}
+        {tab === "friends" && <FriendVisitPage />}
+        {tab === "settings" && <SettingsPage />}
+        {tab === "admin" && adminAccess && <AdminDashboard />}
+
+        <LiveChatBox />
+      </div>
     </div>
   );
 }
