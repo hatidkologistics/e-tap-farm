@@ -5,105 +5,83 @@ interface AuthScreenProps {
   onSuccess: () => void;
 }
 
-const normalizePhPhone = (raw: string) => {
-  const digits = raw.replace(/\D/g, "");
-  if (digits.startsWith("63")) return `+${digits}`;
-  if (digits.startsWith("09")) return `+63${digits.slice(1)}`;
-  return raw.trim();
+type AuthMode = "login" | "register" | "forgot";
+
+const authErrorMessage = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  const normalized = message.toLowerCase();
+
+  if (normalized.includes("email not confirmed") || normalized.includes("email_not_confirmed")) {
+    return "Hindi pa verified ang Gmail mo. Tingnan ang inbox at i-click ang confirmation link bago mag-login.";
+  }
+  if (normalized.includes("invalid login credentials") || normalized.includes("invalid_credentials")) {
+    return "Mali ang Gmail o password. / Incorrect email or password.";
+  }
+  if (normalized.includes("user already registered") || normalized.includes("already been registered")) {
+    return "May account na para sa Gmail na ito. Mag-login o piliin ang Forgot password.";
+  }
+  if (normalized.includes("password should be at least")) {
+    return "Masyadong maikli ang password. Gumamit ng mas mahabang password.";
+  }
+  return `Hindi nakumpleto ang request. / Request failed: ${message}`;
 };
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
-  const [mode, setMode] = useState<"login" | "otp" | "forgot">("login");
+  const [mode, setMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [referralCode, setReferralCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [phone, setPhone] = useState("");
-  const [otpCode, setOtpCode] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const logAuthError = async (message: string) => {
-    try {
-      await supabase.from("system_errors").insert({
-        severity: "warn",
-        module: "auth",
-        error_code: "AUTH_FLOW_ERR",
-        message,
-      });
-    } catch {}
-  };
-
-  const reportAuthError = async (error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
+  const reportAuthError = (error: unknown) => {
     console.error("Supabase auth request failed:", error);
-    setMsg(message);
-    await logAuthError(message);
+    setMsg(authErrorMessage(error));
   };
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!acceptedTerms) {
-      setMsg("I-check muna ang Rules & User Agreement.");
+      setMsg("I-check muna ang Rules & User Agreement bago magpatuloy.");
       return;
     }
+
     setBusy(true);
     setMsg(null);
     try {
+      if (mode === "register") {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              referral_code: referralCode.trim() || null,
+              accepted_user_agreement_at: new Date().toISOString(),
+            },
+          },
+        });
+        if (error) {
+          reportAuthError(error);
+          return;
+        }
+        if (data.session) {
+          onSuccess();
+        } else {
+          setMsg("Account created. I-verify ang Gmail mo gamit ang confirmation link na ipinadala bago mag-login.");
+        }
+        return;
+      }
+
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
-        await reportAuthError(error);
+        reportAuthError(error);
         return;
       }
       onSuccess();
     } catch (error) {
-      await reportAuthError(error);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSendOtp = async () => {
-    if (!acceptedTerms) {
-      setMsg("I-check muna ang Rules & User Agreement.");
-      return;
-    }
-    setBusy(true);
-    setMsg(null);
-    try {
-      const formatted = normalizePhPhone(phone);
-      const { error } = await supabase.auth.signInWithOtp({ phone: formatted });
-      if (error) {
-        await reportAuthError(error);
-        return;
-      }
-      setOtpSent(true);
-      setMsg(`Naipadala ang OTP sa ${formatted}`);
-    } catch (error) {
-      await reportAuthError(error);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const formatted = normalizePhPhone(phone);
-      const { error } = await supabase.auth.verifyOtp({
-        phone: formatted,
-        token: otpCode,
-        type: "sms",
-      });
-      if (error) {
-        await reportAuthError(error);
-        return;
-      }
-      onSuccess();
-    } catch (error) {
-      await reportAuthError(error);
+      reportAuthError(error);
     } finally {
       setBusy(false);
     }
@@ -118,12 +96,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
         redirectTo: `${window.location.origin}/reset-password`,
       });
       if (error) {
-        await reportAuthError(error);
+        reportAuthError(error);
         return;
       }
       setMsg("Naipadala ang password reset link sa Gmail mo.");
     } catch (error) {
-      await reportAuthError(error);
+      reportAuthError(error);
     } finally {
       setBusy(false);
     }
@@ -134,38 +112,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
       <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-amber-500/30 p-6 space-y-5 shadow-2xl">
         <div className="text-center">
           <h1 className="text-2xl font-extrabold text-amber-400">E-TAP FARM</h1>
-          <p className="text-xs text-slate-400">Secure Login • Gmail + SIM OTP</p>
+          <p className="text-xs text-slate-400">Secure Gmail Login & Registration</p>
         </div>
 
         <div className="grid grid-cols-3 gap-2 text-xs">
-          <button
-            type="button"
-            onClick={() => { setMode("login"); setMsg(null); }}
-            className={`py-2 rounded-xl font-semibold ${mode === "login" ? "bg-amber-500 text-slate-950" : "bg-slate-800"}`}
-          >
-            Gmail
-          </button>
-          <button
-            type="button"
-            onClick={() => { setMode("otp"); setMsg(null); }}
-            className={`py-2 rounded-xl font-semibold ${mode === "otp" ? "bg-amber-500 text-slate-950" : "bg-slate-800"}`}
-          >
-            SIM OTP
-          </button>
-          <button
-            type="button"
-            onClick={() => { setMode("forgot"); setMsg(null); }}
-            className={`py-2 rounded-xl font-semibold ${mode === "forgot" ? "bg-amber-500 text-slate-950" : "bg-slate-800"}`}
-          >
-            Forgot
-          </button>
+          {([
+            ["login", "Gmail"],
+            ["register", "Register"],
+            ["forgot", "Forgot"],
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => { setMode(value); setMsg(null); }}
+              className={`py-2 rounded-xl font-semibold ${mode === value ? "bg-amber-500 text-slate-950" : "bg-slate-800"}`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        {mode === "login" && (
+        <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400">
+          <span>SIM OTP</span>
+          <span className="rounded-full bg-slate-800 px-2 py-0.5 font-semibold text-amber-300">Coming Soon</span>
+        </div>
+
+        {(mode === "login" || mode === "register") && (
           <form onSubmit={handleEmailAuth} className="space-y-3">
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="Gmail address"
@@ -175,6 +152,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
               <input
                 type={showPassword ? "text" : "password"}
                 required
+                minLength={6}
+                autoComplete={mode === "register" ? "new-password" : "current-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Password"
@@ -189,54 +168,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
                 👁️
               </button>
             </div>
+            {mode === "register" && (
+              <input
+                value={referralCode}
+                onChange={(e) => setReferralCode(e.target.value)}
+                placeholder="Referral / Invite Code (optional)"
+                autoComplete="off"
+                className="w-full rounded-xl bg-slate-800 px-4 py-3 text-sm outline-none border border-slate-700 focus:border-amber-400"
+              />
+            )}
             <button
               type="submit"
               disabled={busy}
               className="w-full rounded-xl bg-amber-500 py-3 font-bold text-slate-950 disabled:opacity-50"
             >
-              {busy ? "Nagla-login..." : "Login"}
+              {busy
+                ? (mode === "register" ? "Gumagawa ng account..." : "Nagla-login...")
+                : (mode === "register" ? "Create Account" : "Login")}
             </button>
           </form>
-        )}
-
-        {mode === "otp" && (
-          <div className="space-y-3">
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="09XXXXXXXXX o +639XXXXXXXXX"
-              className="w-full rounded-xl bg-slate-800 px-4 py-3 text-sm outline-none border border-slate-700 focus:border-amber-400"
-            />
-            {!otpSent ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleSendOtp}
-                className="w-full rounded-xl bg-amber-500 py-3 font-bold text-slate-950 disabled:opacity-50"
-              >
-                Ipadala ang SIM OTP
-              </button>
-            ) : (
-              <>
-                <input
-                  type="text"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value)}
-                  placeholder="6-digit OTP"
-                  className="w-full rounded-xl bg-slate-800 px-4 py-3 text-sm outline-none border border-slate-700 focus:border-amber-400"
-                />
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleVerifyOtp}
-                  className="w-full rounded-xl bg-emerald-500 py-3 font-bold text-slate-950 disabled:opacity-50"
-                >
-                  Verify & Login
-                </button>
-              </>
-            )}
-          </div>
         )}
 
         {mode === "forgot" && (
@@ -254,24 +204,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
               disabled={busy}
               className="w-full rounded-xl bg-amber-500 py-3 font-bold text-slate-950 disabled:opacity-50"
             >
-              Ipadala ang Reset Link
+              {busy ? "Nagpapadala..." : "Ipadala ang Reset Link"}
             </button>
           </form>
         )}
 
-        <label className="flex items-start gap-2 text-xs text-slate-300">
-          <input
-            type="checkbox"
-            checked={acceptedTerms}
-            onChange={(e) => setAcceptedTerms(e.target.checked)}
-            className="mt-0.5 accent-amber-400"
-          />
-          <span>
-            Sumasang-ayon ako sa Rules & User Agreement (walang garantisadong ROI, may burn system, at naka-cap ang payouts).
-          </span>
-        </label>
+        <div className="space-y-2">
+          <label className="flex items-start gap-2 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              required={mode === "register"}
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="mt-0.5 accent-amber-400"
+            />
+            <span>
+              Sumasang-ayon ako sa Rules & User Agreement. E-TAP Farm ay digital simulation/utility, hindi investment;
+              walang guaranteed return.
+            </span>
+          </label>
+          <p className="pl-5 text-[11px] leading-relaxed text-slate-400">
+            Ang cycle ay umiikot kada 7 araw. Ang payout para lamang sa verified at eligible accounts, may 5% service fee
+            at ₱100 minimum withdrawal. Pure F2P credits ay para lang sa engagement, boosts, cosmetics, at discounts;
+            redemptions ay capped at variable.
+          </p>
+        </div>
 
-        {msg && <p className="text-xs text-amber-300 bg-slate-800/80 p-3 rounded-xl">{msg}</p>}
+        {msg && <p role="status" className="text-xs text-amber-300 bg-slate-800/80 p-3 rounded-xl">{msg}</p>}
       </div>
     </div>
   );
