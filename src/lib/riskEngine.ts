@@ -1,5 +1,7 @@
-export function computeCashOutFee(amount: number, flat = 15, pct = 2): number {
-  return Math.max(flat, Number(((amount * pct) / 100).toFixed(2)));
+import { CASH_OUT_FEE_PCT } from "../config/economy";
+
+export function computeCashOutFee(amount: number): number {
+  return Number(((amount * CASH_OUT_FEE_PCT) / 100).toFixed(2));
 }
 
 export function evaluateRiskBand(params: {
