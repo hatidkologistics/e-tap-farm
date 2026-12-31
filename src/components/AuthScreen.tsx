@@ -35,6 +35,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
     } catch {}
   };
 
+  const reportAuthError = async (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("Supabase auth request failed:", error);
+    setMsg(message);
+    await logAuthError(message);
+  };
+
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!acceptedTerms) {
@@ -43,14 +50,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
     }
     setBusy(true);
     setMsg(null);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    setBusy(false);
-    if (error) {
-      setMsg(error.message);
-      await logAuthError(error.message);
-      return;
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        await reportAuthError(error);
+        return;
+      }
+      onSuccess();
+    } catch (error) {
+      await reportAuthError(error);
+    } finally {
+      setBusy(false);
     }
-    onSuccess();
   };
 
   const handleSendOtp = async () => {
@@ -60,50 +71,62 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
     }
     setBusy(true);
     setMsg(null);
-    const formatted = normalizePhPhone(phone);
-    const { error } = await supabase.auth.signInWithOtp({ phone: formatted });
-    setBusy(false);
-    if (error) {
-      setMsg(error.message);
-      await logAuthError(error.message);
-      return;
+    try {
+      const formatted = normalizePhPhone(phone);
+      const { error } = await supabase.auth.signInWithOtp({ phone: formatted });
+      if (error) {
+        await reportAuthError(error);
+        return;
+      }
+      setOtpSent(true);
+      setMsg(`Naipadala ang OTP sa ${formatted}`);
+    } catch (error) {
+      await reportAuthError(error);
+    } finally {
+      setBusy(false);
     }
-    setOtpSent(true);
-    setMsg(`Naipadala ang OTP sa ${formatted}`);
   };
 
   const handleVerifyOtp = async () => {
     setBusy(true);
     setMsg(null);
-    const formatted = normalizePhPhone(phone);
-    const { error } = await supabase.auth.verifyOtp({
-      phone: formatted,
-      token: otpCode,
-      type: "sms",
-    });
-    setBusy(false);
-    if (error) {
-      setMsg(error.message);
-      await logAuthError(error.message);
-      return;
+    try {
+      const formatted = normalizePhPhone(phone);
+      const { error } = await supabase.auth.verifyOtp({
+        phone: formatted,
+        token: otpCode,
+        type: "sms",
+      });
+      if (error) {
+        await reportAuthError(error);
+        return;
+      }
+      onSuccess();
+    } catch (error) {
+      await reportAuthError(error);
+    } finally {
+      setBusy(false);
     }
-    onSuccess();
   };
 
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setMsg(null);
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    });
-    setBusy(false);
-    if (error) {
-      setMsg(error.message);
-      await logAuthError(error.message);
-      return;
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) {
+        await reportAuthError(error);
+        return;
+      }
+      setMsg("Naipadala ang password reset link sa Gmail mo.");
+    } catch (error) {
+      await reportAuthError(error);
+    } finally {
+      setBusy(false);
     }
-    setMsg("Naipadala ang password reset link sa Gmail mo.");
   };
 
   return (
