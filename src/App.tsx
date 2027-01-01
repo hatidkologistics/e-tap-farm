@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { supabase } from "./lib/supabase";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import { audioEngine, MusicMode } from "./lib/audioEngine";
 import { getCurrentUserProfile, isSuperAdmin } from "./lib/adminGuard";
 import { SplashScreen } from "./components/SplashScreen";
@@ -28,6 +28,14 @@ interface AppUpdate {
   is_mandatory: boolean;
 }
 
+function getDismissedVersion(): string | null {
+  try {
+    return window.localStorage.getItem("etap_dismissed_update");
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [sessionReady, setSessionReady] = useState(false);
@@ -38,9 +46,7 @@ export default function App() {
   const [musicMode, setMusicMode] = useState<MusicMode>("game_bgm");
   const [wallet, setWallet] = useState({ coins: 0, reward_credits: 0, b_tokens: 0 });
   const [latestUpdate, setLatestUpdate] = useState<AppUpdate | null>(null);
-  const [dismissedVersion, setDismissedVersion] = useState<string | null>(
-    localStorage.getItem("etap_dismissed_update")
-  );
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(getDismissedVersion);
 
   const refreshWallet = async () => {
     const w = await loadWallet();
@@ -61,6 +67,8 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
     let hydrateTimer: number | null = null;
     supabase.auth.getSession().then(async ({ data }) => {
       const authed = Boolean(data.session);
@@ -102,6 +110,19 @@ export default function App() {
     setShowSplash(false);
   };
 
+  if (!isSupabaseConfigured) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+        <section role="alert" className="w-full max-w-xl rounded-2xl border border-amber-500/40 bg-slate-900 p-6 shadow-2xl">
+          <h1 className="text-xl font-extrabold text-amber-300">Supabase configuration required</h1>
+          <p className="mt-3 text-sm text-slate-200">
+            Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in the Vercel project environment, then redeploy.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
   if (showSplash || !sessionReady) {
     return <SplashScreen onEnter={handleEnterFromSplash} />;
   }
@@ -133,7 +154,11 @@ export default function App() {
           summary={latestUpdate.summary}
           isMandatory={latestUpdate.is_mandatory}
           onDismiss={() => {
-            localStorage.setItem("etap_dismissed_update", latestUpdate.version_code);
+            try {
+              window.localStorage.setItem("etap_dismissed_update", latestUpdate.version_code);
+            } catch {
+              // Keep the current-session dismissal even when browser storage is unavailable.
+            }
             setDismissedVersion(latestUpdate.version_code);
           }}
         />

@@ -17,6 +17,28 @@ interface EstateState {
   has_guild_house: boolean;
 }
 
+function isEstateState(data: unknown): data is EstateState {
+  if (typeof data !== "object" || data === null) return false;
+  const candidate = data as Partial<EstateState>;
+  const width = Number(candidate.parcels?.width);
+  const height = Number(candidate.parcels?.height);
+  return Boolean(
+    Array.isArray(candidate.objects)
+    && candidate.objects.every((object) =>
+      object
+      && typeof object === "object"
+      && typeof object.id === "string"
+      && typeof object.object_key === "string"
+      && typeof object.item_key === "string"
+      && Number.isFinite(Number(object.x))
+      && Number.isFinite(Number(object.y))
+      && typeof object.purchased_at === "string"
+    )
+    && Number.isSafeInteger(width) && width > 0 && width <= 64
+    && Number.isSafeInteger(height) && height > 0 && height <= 64
+  );
+}
+
 const objectPresentation: Record<string, { icon: string; label: string }> = {
   farm_slot: { icon: "🌱", label: "Farm plot / pen" },
   guild_house: { icon: "🏛️", label: "Guild House" },
@@ -61,7 +83,11 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void> }> = (
       setMessage(error.message);
       return;
     }
-    setEstate(data as EstateState);
+    if (!isEstateState(data)) {
+      setMessage("The server returned invalid estate data.");
+      return;
+    }
+    setEstate(data);
   }, []);
 
   useEffect(() => {
@@ -90,9 +116,12 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void> }> = (
     if (busy) return;
     setBusy(true);
     setMessage(null);
+    const idempotencyKey = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const { error } = await supabase.rpc("buy_estate_object", {
       p_item_key: shopItem,
-      p_idempotency_key: crypto.randomUUID(),
+      p_idempotency_key: idempotencyKey,
     });
     if (error) setMessage(error.message);
     else {
@@ -111,6 +140,14 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void> }> = (
     const { data, error } = await supabase.rpc("sell_estate_object", { p_object_id: object.id });
     if (error) setMessage(error.message);
     else {
+      if (!data || !Number.isFinite(Number(data.refund_b))) {
+        setMessage("The sale completed, but the server returned an invalid refund amount.");
+        setSelectedId(null);
+        await loadEstate();
+        await onWalletChange();
+        setBusy(false);
+        return;
+      }
       setMessage(`Sold for ${Number(data.refund_b).toFixed(0)} B💎. Guild House eligibility: ${data.guild_house_eligibility ? "active" : "revoked"}.`);
       setSelectedId(null);
       await loadEstate();
