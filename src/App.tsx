@@ -122,7 +122,7 @@ export default function App() {
         />
       )}
 
-      <div className="max-w-xl mx-auto p-4 space-y-4">
+      <div className={`mx-auto space-y-4 p-4 ${tab === "farm" || tab === "city" ? "max-w-5xl" : "max-w-xl"}`}>
         <div className="flex items-center justify-between">
           <h1 className="font-extrabold text-amber-400 text-lg">E-TAP FARM</h1>
           {adminAccess && <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">SUPER ADMIN</span>}
