@@ -7,6 +7,7 @@ import { AuthScreen } from "./components/AuthScreen";
 import { AudioPlayerBar } from "./components/AudioPlayerBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { LayoutHUD } from "./components/LayoutHUD";
+import { CharacterHeader } from "./components/CharacterHeader";
 import { LiveChatBox } from "./components/LiveChatBox";
 import { FarmPage } from "./pages/FarmPage";
 import { CityPage } from "./pages/CityPage";
@@ -29,6 +30,7 @@ export default function App() {
   const [sessionReady, setSessionReady] = useState(false);
   const [isAuthed, setIsAuthed] = useState(false);
   const [adminAccess, setAdminAccess] = useState(false);
+  const [profile, setProfile] = useState<{ username: string; role: string } | null>(null);
   const [tab, setTab] = useState("farm");
   const [musicMode, setMusicMode] = useState<MusicMode>("game_bgm");
   const [wallet, setWallet] = useState({ coins: 0, reward_credits: 0, bvs: 0 });
@@ -40,6 +42,7 @@ export default function App() {
   const hydrateUser = async () => {
     const prof = await getCurrentUserProfile();
     setAdminAccess(isSuperAdmin(prof));
+    setProfile(prof ? { username: prof.username, role: prof.role } : null);
     if (prof) {
       const { data: w } = await supabase
         .from("wallets")
@@ -133,6 +136,12 @@ export default function App() {
             setMusicMode(m);
             audioEngine.setMode(m);
           }}
+        />
+
+        <CharacterHeader
+          username={profile?.username ?? "Farmer"}
+          role={profile?.role ?? "player"}
+          onNavigate={setTab}
         />
 
         <LayoutHUD

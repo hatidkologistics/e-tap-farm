@@ -1,16 +1,112 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { audioEngine } from "../lib/audioEngine";
+import { supabase } from "../lib/supabase";
+import { buildings, buildingEfficiency } from "../config/gameCatalog";
 
-export const CityPage: React.FC = () => (
-  <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
-    <h2 className="font-bold text-amber-300">City Processing & Repair</h2>
-    <p className="text-xs text-slate-400">Mill, Cannery, at Kitchen — may machine durability repair burn para malusog ang supply.</p>
-    <button
-      type="button"
-      onClick={() => audioEngine.playSfx("sfx_craft_burn")}
-      className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
-    >
-      Process Goods
-    </button>
-  </div>
-);
+interface CityBuilding {
+  building_key: string;
+  level: number;
+  durability: number;
+}
+
+export const CityPage: React.FC = () => {
+  const [buildingState, setBuildingState] = useState<Record<string, CityBuilding>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [lastProduct, setLastProduct] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(async ({ data, error }) => {
+      if (error || !data.user) {
+        setMessage(error?.message ?? "Sign in to load your city.");
+        return;
+      }
+      const { data: rows, error: loadError } = await supabase.from("city_buildings")
+        .select("building_key,level,durability").eq("user_id", data.user.id);
+      if (!active) return;
+      if (loadError) {
+        setMessage(loadError.message);
+        return;
+      }
+      const state: Record<string, CityBuilding> = {};
+      (rows ?? []).forEach((row) => { state[row.building_key] = row as CityBuilding; });
+      setBuildingState(state);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const performRecipe = async (buildingKey: string, recipeKey: string) => {
+    setBusy(`${buildingKey}:${recipeKey}`);
+    setMessage(null);
+    try {
+      const { data, error } = await supabase.rpc("process_city_recipe", { p_building_key: buildingKey, p_recipe_key: recipeKey });
+      if (error) throw error;
+      setBuildingState((current) => ({ ...current, [buildingKey]: data.building }));
+      setLastProduct((current) => ({ ...current, [buildingKey]: data.product }));
+      audioEngine.playSfx("sfx_craft_burn");
+      setMessage(`${data.quantity} ${data.product} processed. City recipes are a non-investment game simulation.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not process this recipe.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const repair = async (buildingKey: string) => {
+    setBusy(buildingKey);
+    setMessage(null);
+    try {
+      const { data, error } = await supabase.rpc("repair_city_building", { p_building_key: buildingKey });
+      if (error) throw error;
+      setBuildingState((current) => ({ ...current, [buildingKey]: data.building }));
+      setMessage(`${data.building_key.replace("_", " ")} repaired to 100 durability for ${data.cost} soft points.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not repair this building.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+      <div>
+        <h2 className="font-bold text-amber-300">City Processing & Repair</h2>
+        <p className="mt-1 text-xs text-slate-400">Run cross-building recipes and maintain durability. Below 50 durability, production efficiency is reduced; repair uses non-withdrawable soft points.</p>
+      </div>
+      <div className="space-y-2">
+        {buildings.map((building) => {
+          const current = buildingState[building.key] ?? building;
+          const efficiency = buildingEfficiency(current.durability);
+          const isBusy = busy === building.key || (busy?.startsWith(`${building.key}:`) ?? false);
+          return (
+            <article key={building.key} className="rounded-xl border border-slate-700 bg-slate-950/60 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold">{building.icon} {building.name} <span className="text-[10px] font-medium text-slate-500">Lv. {current.level}</span></h3>
+                </div>
+                <span className={`shrink-0 text-[10px] font-bold ${efficiency < 100 ? "text-amber-300" : "text-emerald-300"}`}>{efficiency}% efficiency</span>
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={`${building.name} durability`} aria-valuenow={current.durability} aria-valuemin={0} aria-valuemax={100}>
+                  <div className={`h-full rounded-full ${current.durability < 50 ? "bg-rose-400" : "bg-emerald-400"}`} style={{ width: `${current.durability}%` }} />
+                </div>
+                <span className="w-8 text-right text-[10px] text-slate-400">{current.durability}%</span>
+              </div>
+              {lastProduct[building.key] && <p className="mt-2 text-[10px] text-emerald-300">Latest: {lastProduct[building.key]}</p>}
+              <div className="mt-2 flex gap-2">
+                <button type="button" disabled={isBusy || current.durability >= 100} onClick={() => repair(building.key)} className="rounded-lg bg-sky-500/20 px-3 py-1.5 text-[10px] font-bold text-sky-200 disabled:opacity-40">Repair · {building.repairCost} SP</button>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-1">
+                {building.recipes.map((recipe) => (
+                  <button key={recipe.key} type="button" disabled={isBusy || current.durability <= 0} onClick={() => performRecipe(building.key, recipe.key)} className="rounded-lg bg-amber-500/15 px-2 py-1.5 text-left text-[10px] font-semibold text-amber-200 disabled:opacity-40">{isBusy ? "Working..." : recipe.label}</button>
+                ))}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {message && <p role="status" className="text-xs text-amber-300">{message}</p>}
+    </section>
+  );
+};
