@@ -11,3 +11,5 @@ The shared rules are configured in `src/config/economy.ts`: seven-day cycles, a 
 Apply `supabase/migrations/20270101010000_etap_farm_full_content.sql` after the existing rules migration. It adds owner-scoped farm, city, character, and inventory state; server-validated gameplay RPCs; market transaction limits; and read-only super-admin audit access. Standard authenticated clients receive no direct write grants on wallets or the treasury ledger.
 
 The game catalog in `src/config/gameCatalog.ts` defines the eight crops, seven livestock types, five city buildings, and market goods shared by the playable Farm, City, and Market tabs.
+
+The Wallet reads only payment-rail names and QR metadata; account names and numbers are never rendered. Apply `supabase/migrations/20270101033000_payment_qr_privacy.sql` to add safe QR configuration fields with account details hidden by default. Built-in QR paths are `public/payments/gcash-qr.png` and `public/payments/maya-qr.png`; add the corresponding QR image files to enable scanning.

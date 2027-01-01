@@ -5,11 +5,14 @@ import { computeCashOutFee } from "../lib/riskEngine";
 
 interface PaymentRailConfig {
   rail: string;
-  account_name: string;
-  account_number: string;
-  instructions: string;
+  qr_image_url: string;
+  hide_account_details: boolean;
 }
 
+const fallbackPaymentRails: PaymentRailConfig[] = [
+  { rail: "gcash", qr_image_url: "/payments/gcash-qr.png", hide_account_details: true },
+  { rail: "maya", qr_image_url: "/payments/maya-qr.png", hide_account_details: true },
+];
 const cashInPresets = [100, 300, 500, 1000, 2500];
 const cashOutPresets = [100, 200, 500, 1000];
 
@@ -19,6 +22,7 @@ export const WalletPage: React.FC = () => {
   const [rail, setRail] = useState("");
   const [cashOutRail, setCashOutRail] = useState<"gcash" | "maya">("gcash");
   const [paymentRails, setPaymentRails] = useState<PaymentRailConfig[]>([]);
+  const [unavailableQrRails, setUnavailableQrRails] = useState<Record<string, boolean>>({});
   const [refNo, setRefNo] = useState("");
   const [payoutDestination, setPayoutDestination] = useState("");
   const [eligibleBalance, setEligibleBalance] = useState(0);
@@ -67,20 +71,36 @@ export const WalletPage: React.FC = () => {
     const loadPaymentRails = async () => {
       const { data, error } = await supabase
         .from("payment_rails_config")
-        .select("rail,account_name,account_number,instructions")
+        .select("rail,qr_image_url,hide_account_details,is_active")
         .eq("is_active", true)
         .order("rail");
       if (error) {
-        setMsg(error.message);
+        setPaymentRails(fallbackPaymentRails);
+        setRail((currentRail) => fallbackPaymentRails.some((item) => item.rail === currentRail) ? currentRail : "gcash");
+        setMsg(`Payment-rail settings unavailable; showing built-in QR codes. ${error.message}`);
         return;
       }
 
-      const activeRails = (data ?? []) as PaymentRailConfig[];
-      setPaymentRails(activeRails);
+      const activeRails = (data ?? [])
+        .map((row) => {
+          const configured = row as Pick<PaymentRailConfig, "rail" | "qr_image_url" | "hide_account_details">;
+          const railName = String(configured.rail).toLowerCase();
+          const fallback = fallbackPaymentRails.find((item) => item.rail === railName);
+          return fallback
+            ? {
+                rail: railName,
+                qr_image_url: configured.qr_image_url || fallback.qr_image_url,
+                hide_account_details: configured.hide_account_details ?? true,
+              }
+            : null;
+        })
+        .filter((item): item is PaymentRailConfig => item !== null);
+      const railsToShow = activeRails.length ? activeRails : fallbackPaymentRails;
+      setPaymentRails(railsToShow);
       setRail((currentRail) => (
-        activeRails.some((item) => item.rail === currentRail)
+        railsToShow.some((item) => item.rail === currentRail)
           ? currentRail
-          : activeRails[0]?.rail ?? ""
+          : railsToShow[0]?.rail ?? ""
       ));
     };
 
@@ -152,16 +172,21 @@ export const WalletPage: React.FC = () => {
       <form onSubmit={submitCashIn} className="space-y-2 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-In</h3>
         <div className="rounded-xl border border-emerald-500/30 bg-slate-950/70 p-3 space-y-2">
-          <h4 className="font-semibold text-emerald-300">Send Payment To</h4>
           {paymentRails.length ? paymentRails.map((paymentRail) => (
-            <div key={paymentRail.rail} className="rounded-lg bg-slate-900 p-2.5 space-y-1">
-              <p className="font-semibold text-slate-100">{paymentRail.rail}</p>
-              <p><span className="text-slate-400">Account name:</span> {paymentRail.account_name}</p>
-              <p><span className="text-slate-400">Account number:</span> {paymentRail.account_number}</p>
-              {paymentRail.instructions && <p className="whitespace-pre-wrap text-slate-300">{paymentRail.instructions}</p>}
+            <div key={paymentRail.rail} className="flex flex-col items-center gap-2 rounded-lg bg-slate-900 p-3">
+              <span className="rounded-full bg-sky-500/15 px-3 py-1 font-bold uppercase text-sky-200">{paymentRail.rail}</span>
+              {unavailableQrRails[paymentRail.rail]
+                ? <p role="status" className="flex h-52 w-52 items-center justify-center rounded-lg border border-dashed border-slate-600 px-4 text-center text-[10px] text-slate-400">QR image unavailable.</p>
+                : <img
+                    src={paymentRail.qr_image_url || fallbackPaymentRails.find((item) => item.rail === paymentRail.rail)?.qr_image_url}
+                    alt={`${paymentRail.rail} payment QR code`}
+                    className="h-52 w-52 rounded-lg bg-white object-contain p-1"
+                    loading="lazy"
+                    onError={() => setUnavailableQrRails((current) => ({ ...current, [paymentRail.rail]: true }))}
+                  />}
+              <p className="text-center text-[10px] text-amber-200">Include your unique reference number with your payment proof.</p>
             </div>
-          )) : <p className="text-slate-400">No active payment rails are currently available.</p>}
-          <p className="text-amber-300">Deposits are simulation/utility credits and remain pending manual verification.</p>
+          )) : <p className="text-slate-400">No payment QR codes are currently available.</p>}
         </div>
         <select
           value={rail}
