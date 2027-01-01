@@ -13,6 +13,7 @@ interface FarmSlot {
   care_count: number;
   last_cared_at: string | null;
   item_count: number;
+  durability: number;
 }
 
 interface SlotEntitlement {
@@ -84,7 +85,7 @@ export const FarmPage: React.FC = () => {
         }
       }
       const [slotResult, accessResult, characterResult] = await Promise.all([
-        supabase.from("farm_slots").select("slot_index,slot_type,item_key,ready_at,cycle_expires_at,care_count,last_cared_at,item_count").eq("user_id", auth.user.id),
+        supabase.from("farm_slots").select("slot_index,slot_type,item_key,ready_at,cycle_expires_at,care_count,last_cared_at,item_count,durability").eq("user_id", auth.user.id),
         supabase.from("farm_slot_entitlements").select("slot_index,slot_type,access_type,lease_expires_at").eq("user_id", auth.user.id),
         supabase.from("character_profiles").select("character_level,starter_pack_claimed").eq("user_id", auth.user.id).maybeSingle(),
       ]);
@@ -284,6 +285,7 @@ export const FarmPage: React.FC = () => {
                 {slot ? expired ? "Cycle expired · renew" : ready ? "Ready · claim harvest" : `${durationLabel(new Date(slot.ready_at).getTime() - now)} remaining`
                   : unlocked ? `${crop ? "Capacity" : "Capacity"} ${slotCapacity(index)} · tap for actions` : "Tap to buy or rent"}
               </p>
+              {slot && <p className="mt-1 text-center text-[8px] text-slate-400">Plot condition {slot.durability}%</p>}
               {lease?.access_type === "rented" && <span className="absolute right-2 top-2 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[8px] text-sky-200">RENTED</span>}
             </button>
           );
@@ -298,13 +300,13 @@ export const FarmPage: React.FC = () => {
   const slotAccess = actionSlot === null ? null : entitlements[actionSlot];
   const accessActive = Boolean(slotAccess && (slotAccess.access_type === "owned" || !slotAccess.lease_expires_at || new Date(slotAccess.lease_expires_at).getTime() > now));
   const selectedFarmItem = selectedSlot ? getFarmItem(selectedSlot.item_key) : null;
-  const careIntervalHours = selectedFarmItem
-    ? selectedSlot?.slot_type === "crop" && "careIntervalHours" in selectedFarmItem
-      ? selectedFarmItem.careIntervalHours
-      : "feedEveryHours" in selectedFarmItem ? selectedFarmItem.feedEveryHours : 0
+  const careIntervalMs = selectedFarmItem
+    ? selectedSlot?.slot_type === "crop" && "careIntervalMinutes" in selectedFarmItem
+      ? selectedFarmItem.careIntervalMinutes * 60_000
+      : "feedEveryHours" in selectedFarmItem ? selectedFarmItem.feedEveryHours * 3_600_000 : 0
     : 0;
   const careWait = selectedSlot?.last_cared_at
-    ? careIntervalHours * 3_600_000 - (now - new Date(selectedSlot.last_cared_at).getTime())
+    ? careIntervalMs - (now - new Date(selectedSlot.last_cared_at).getTime())
     : 0;
   const canCare = Boolean(selectedSlot && selectedSlot.care_count < 3 && careWait <= 0
     && now < new Date(selectedSlot.ready_at).getTime()
@@ -314,12 +316,12 @@ export const FarmPage: React.FC = () => {
     <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
       <div>
         <h2 className="font-bold text-amber-300">Farmstead</h2>
-        <p className="mt-1 text-xs text-slate-400">Manage plots and kulungan separately. Tap a slot for its action sheet; dragging a seed onto an open plot remains a shortcut.</p>
+        <p className="mt-1 text-xs text-slate-400">Farm plots and Kulungan share the isometric estate above. Tap a slot for its action sheet; dragging a seed onto an open plot remains a shortcut.</p>
         <p className="mt-1 text-[10px] text-slate-500">Each plot holds 4–6 seeds, each pen holds 1–3 animals. Capacity grows at levels 3 and 5. Season length: {CYCLE_DAYS} days.</p>
       </div>
       <div className="flex items-center gap-2">
         <select value={selectedItem} onChange={(event) => setSelectedItem(event.target.value)} className="min-w-0 flex-1 rounded-xl bg-slate-800 p-2 text-xs" aria-label="Select seed or livestock start">
-          <optgroup label="Crop seeds">{crops.map((item) => <option key={item.key} value={item.key}>{item.icon} {item.name}</option>)}</optgroup>
+          <optgroup label="Crop seeds">{crops.map((item) => <option key={item.key} value={item.key}>{item.icon} {item.name} · {item.growthTier} {item.growthMinutes < 60 ? `${item.growthMinutes}m` : `${item.growthMinutes / 60}h`}</option>)}</optgroup>
           <optgroup label="Livestock starts">{livestock.map((item) => <option key={item.key} value={item.key}>{item.icon} {item.name}</option>)}</optgroup>
         </select>
         <span draggable onDragStart={(event) => event.dataTransfer.setData("text/plain", selectedItem)} className="cursor-grab rounded-xl border border-emerald-400/40 bg-emerald-950/60 px-3 py-2 text-xs font-bold text-emerald-100" aria-label="Drag selected seed or animal to an open slot">Drag shortcut</span>

@@ -40,3 +40,11 @@ set value_json = excluded.value_json, updated_at = now();
 ```
 
 Use `"environment":"qa"` for a QA project. Do not set this flag in production. The override applies only to `monskiealala@gmail.com`, is visibly badged in the client, never enables offline actions, and is explicitly blocked from cash-out even if its eligibility row is accidentally changed.
+
+## Final economy, unified estate, and speed PvP
+
+After applying the existing migrations through `20270101080000_farm_progression_and_player_rules.sql`, apply `supabase/migrations/20270101100000_finalized_economy_estate_pvp.sql`. It is additive: it preserves existing tables and rows, including `admin_audit_logs` data, and does not create, drop, or rewrite `qa_test_accounts`.
+
+The wallet HUD separates non-withdrawable Coin, Guild-House-gated `RC🪙`, premium `B💎`, and eligible PHP. The database enforces Guild House ownership for RC quest awards, capped RC-to-B conversion, and cash-out requests; the existing email-verification, pure-F2P, ₱100 minimum, 5% fee, 20% UTC daily cap, online-only harvest, and QA timer rules remain in force. Crop timers and care costs are server-catalogued by Quick (15–30 minutes), Medium (1–3 hours), and Long (6–12 hours) tiers.
+
+The Farm and City tabs share a 16×16 isometric estate map. Move Mode persists validated tile positions separately from farm timers. Estate purchases and sell-backs run through guarded RPCs; Guild House sale removes its eligibility gate. The Super Admin dashboard includes audited, idempotent decoration vouchers (maximum 25% discount) and a three-color treasury-health indicator. Events includes the one-minute B💎 sprint; server-recorded plant, harvest, and craft events feed scores, and settlement is atomic and idempotent with the specified 5% burn.

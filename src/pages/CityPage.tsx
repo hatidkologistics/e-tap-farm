@@ -131,35 +131,16 @@ export const CityPage: React.FC = () => {
         <h2 className="font-bold text-amber-300">Harvest City</h2>
         <p className="mt-1 text-xs text-slate-400">Choose a district to process farm goods. Levels increase output and matching input use; repair and upgrade costs scale with level.</p>
       </div>
-      <div className="relative overflow-hidden rounded-2xl border border-sky-300/20 bg-gradient-to-b from-sky-700 via-cyan-800 to-emerald-950 p-3 sm:p-4">
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-emerald-800/60" />
-        <div className="relative grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-3" role="group" aria-label="City districts">
-          {buildings.map((building, index) => {
-            const state = buildingState[building.key] ?? building;
-            const selected = building.key === activeBuilding.key;
-            return (
-              <button
-                key={building.key}
-                type="button"
-                onClick={() => setActiveBuildingKey(building.key)}
-                aria-pressed={selected}
-                className={`relative flex min-h-28 flex-col items-center justify-center overflow-hidden rounded-2xl border px-2 py-3 text-center transition sm:min-h-36 ${
-                  selected ? "border-amber-200 bg-amber-300/20 ring-2 ring-amber-200/70" : "border-white/15 bg-slate-950/45 hover:bg-slate-950/65"
-                }`}
-              >
-                <span className="absolute inset-x-2 bottom-2 h-3 rounded-full bg-slate-950/50 shadow-inner" />
-                <span className="relative text-3xl drop-shadow sm:text-4xl">{building.icon}</span>
-                <span className="relative mt-2 text-[10px] font-bold text-white">{building.name}</span>
-                <span className={`relative mt-1 text-[9px] font-bold ${state.durability < 50 ? "text-rose-200" : "text-emerald-200"}`}>{state.durability}% · Lv.{state.level}</span>
-                {index === 0 && <span className="absolute right-2 top-1 text-[9px] text-sky-100">🏘️</span>}
-              </button>
-            );
-          })}
-        </div>
-        <div className="relative mt-3 flex items-center justify-between rounded-xl bg-slate-950/65 px-3 py-2 text-[10px] text-slate-200">
-          <span>District network · farm-to-market goods route</span>
-          <span>📦 {Object.values(inventory).reduce((sum, quantity) => sum + quantity, 0)} goods</span>
-        </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="City buildings">
+        {buildings.map((building) => {
+          const state = buildingState[building.key] ?? building;
+          const selected = building.key === activeBuilding.key;
+          return <button key={building.key} type="button" onClick={() => setActiveBuildingKey(building.key)} aria-pressed={selected}
+            className={`rounded-xl border px-3 py-2 text-xs ${selected ? "border-amber-300 bg-amber-300/15 text-amber-100" : "border-slate-700 bg-slate-950/60 text-slate-300"}`}>
+            {building.icon} {building.name} · {state.durability}%
+          </button>;
+        })}
+        <span className="self-center text-[10px] text-slate-400">📦 {Object.values(inventory).reduce((sum, quantity) => sum + quantity, 0)} goods</span>
       </div>
       <article className="rounded-2xl border border-slate-700 bg-slate-950/75 p-3">
         <div className="flex items-center justify-between gap-3">

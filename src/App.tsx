@@ -19,6 +19,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { AdminDashboard } from "./pages/AdminDashboard";
 import { loadWallet } from "./lib/wallet";
 import { MissionsPanel } from "./components/MissionsPanel";
+import { EstateCanvas } from "./components/EstateCanvas";
 
 interface AppUpdate {
   version_code: string;
@@ -35,11 +36,16 @@ export default function App() {
   const [profile, setProfile] = useState<{ username: string; role: string } | null>(null);
   const [tab, setTab] = useState("farm");
   const [musicMode, setMusicMode] = useState<MusicMode>("game_bgm");
-  const [wallet, setWallet] = useState({ coins: 0, reward_credits: 0, bvs: 0 });
+  const [wallet, setWallet] = useState({ coins: 0, reward_credits: 0, b_tokens: 0 });
   const [latestUpdate, setLatestUpdate] = useState<AppUpdate | null>(null);
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(
     localStorage.getItem("etap_dismissed_update")
   );
+
+  const refreshWallet = async () => {
+    const w = await loadWallet();
+    setWallet({ coins: w.coins, reward_credits: w.reward_credits, b_tokens: w.b_tokens });
+  };
 
   const hydrateUser = async () => {
     const prof = await getCurrentUserProfile();
@@ -50,12 +56,7 @@ export default function App() {
     if (!authorizedAdmin) setTab((current) => current === "admin" ? "farm" : current);
     setProfile(currentProfile ? { username: currentProfile.username, role: currentProfile.role } : null);
     if (currentProfile) {
-      const w = await loadWallet();
-      setWallet({
-        coins: w.coins,
-        reward_credits: w.reward_credits,
-        bvs: 0,
-      });
+      await refreshWallet();
     }
   };
 
@@ -161,18 +162,19 @@ export default function App() {
         <LayoutHUD
           coins={wallet.coins}
           rewardCredits={wallet.reward_credits}
-          bvs={wallet.bvs}
+          bTokens={wallet.b_tokens}
           isSuperAdmin={adminAccess}
           activeTab={tab}
           onSelectTab={navigate}
         />
 
         <MissionsPanel />
+        {(tab === "farm" || tab === "city") && <EstateCanvas onWalletChange={refreshWallet} />}
         {tab === "farm" && <FarmPage />}
         {tab === "city" && <CityPage />}
         {tab === "market" && <MarketPage />}
-        {tab === "events" && <EventsPage />}
-        {tab === "wallet" && <WalletPage />}
+        {tab === "events" && <EventsPage onWalletChange={refreshWallet} />}
+        {tab === "wallet" && <WalletPage onWalletChange={refreshWallet} />}
         {tab === "friends" && <FriendVisitPage />}
         {tab === "settings" && <SettingsPage />}
         {tab === "admin" && adminAccess && <AdminDashboard />}
