@@ -35,6 +35,10 @@ const readOfflineQueue = (userId: string): OfflineFarmAction[] => {
 };
 const EMPTY_SLOTS: Array<FarmSlot | null> = Array.from({ length: SLOT_COUNT }, () => null);
 const durationLabel = (milliseconds: number) => {
+  const seconds = Math.max(0, Math.ceil(milliseconds / 1_000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.ceil(milliseconds / 60_000);
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.max(0, Math.ceil(milliseconds / 3_600_000));
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 };
@@ -86,6 +90,7 @@ export const FarmPage: React.FC = () => {
   const [starterPackClaimed, setStarterPackClaimed] = useState(true);
   const [claimingStarter, setClaimingStarter] = useState(false);
   const [offlineEligible, setOfflineEligible] = useState(false);
+  const [qaTimerEnabled, setQaTimerEnabled] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [farmUserId, setFarmUserId] = useState<string | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<OfflineFarmAction[]>([]);
@@ -102,10 +107,13 @@ export const FarmPage: React.FC = () => {
       }
       setFarmUserId(data.user.id);
       const { data: eligibility, error: eligibilityError } = await supabase.rpc("farm_offline_eligible");
+      const { data: qaOverride, error: qaOverrideError } = await supabase.rpc("etap_qa_timer_enabled");
       if (active) {
         const eligible = Boolean(eligibility);
         setOfflineEligible(eligible);
         if (eligibilityError) console.warn("Offline farm eligibility unavailable:", eligibilityError.message);
+        setQaTimerEnabled(Boolean(qaOverride));
+        if (qaOverrideError) console.warn("QA timer override unavailable:", qaOverrideError.message);
         setOfflineQueue(eligible ? readOfflineQueue(data.user.id) : []);
       }
       const { data: rows, error: loadError } = await supabase
@@ -138,14 +146,17 @@ export const FarmPage: React.FC = () => {
     const onOffline = () => setIsOnline(false);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => {
       active = false;
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
-      window.clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), qaTimerEnabled ? 250 : 30_000);
+    return () => window.clearInterval(timer);
+  }, [qaTimerEnabled]);
 
   const getUserId = async () => {
     const { data, error } = await supabase.auth.getUser();
@@ -321,6 +332,7 @@ export const FarmPage: React.FC = () => {
         <div className="mt-2 flex flex-wrap gap-2 text-[10px]">
           <span className="rounded-full bg-emerald-500/10 px-2 py-1 font-bold text-emerald-300">Crops · {crops.length}</span>
           <span className="rounded-full bg-sky-500/10 px-2 py-1 font-bold text-sky-300">Livestock · {livestock.length}</span>
+          {qaTimerEnabled && <span className="rounded-full border border-fuchsia-400/40 bg-fuchsia-500/15 px-2 py-1 font-bold text-fuchsia-200">QA / TEST · 1s timer · payouts disabled</span>}
           {offlineQueue.length > 0 && <span className="rounded-full bg-amber-500/10 px-2 py-1 font-bold text-amber-200">{offlineQueue.length} queued</span>}
         </div>
       </div>

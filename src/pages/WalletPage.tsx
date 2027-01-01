@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { CASH_OUT_FEE_PCT, DAILY_PAYOUT_CAP_PCT, DAILY_PAYOUT_CAP_WINDOW, economyFraming, MIN_CASH_OUT_PHP } from "../config/economy";
 import { computeCashOutFee } from "../lib/riskEngine";
+import { QA_TIMER_EMAIL } from "../lib/adminGuard";
 
 interface PaymentRailConfig {
   rail: string;
@@ -29,6 +30,8 @@ export const WalletPage: React.FC = () => {
   const [capacityLoaded, setCapacityLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [zoomedQr, setZoomedQr] = useState<string | null>(null);
+  const [qaAccount, setQaAccount] = useState(false);
 
   const dailyCap = Number((eligibleBalance * DAILY_PAYOUT_CAP_PCT / 100).toFixed(2));
   const remainingDailyCap = Math.max(0, Number((dailyCap - dailyCapUsed).toFixed(2)));
@@ -36,6 +39,15 @@ export const WalletPage: React.FC = () => {
   const estimatedNetPayout = Number((cashOutAmount - cashOutFee).toFixed(2));
   const validCashInAmount = amount !== null && Number.isFinite(amount) && amount > 0 && Number(amount.toFixed(2)) === amount;
   const selectedPaymentRail = paymentRails.find((paymentRail) => paymentRail.rail === rail);
+
+  useEffect(() => {
+    if (!zoomedQr) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setZoomedQr(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [zoomedQr]);
 
   const loadCashOutCapacity = async () => {
     setCapacityLoaded(false);
@@ -100,6 +112,10 @@ export const WalletPage: React.FC = () => {
 
     void loadPaymentRails();
     void loadCashOutCapacity();
+    supabase.auth.getUser().then(({ data }) => {
+      const isQaAccount = data.user?.email?.toLowerCase() === QA_TIMER_EMAIL;
+      setQaAccount(isQaAccount);
+    });
   }, []);
 
   const submitCashIn = async (e: React.FormEvent) => {
@@ -209,13 +225,20 @@ export const WalletPage: React.FC = () => {
               <span className="rounded-full bg-sky-500/15 px-3 py-1 font-bold uppercase text-sky-200">{selectedPaymentRail.rail} · ₱{amount.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</span>
               {unavailableQrRails[selectedPaymentRail.rail]
                 ? <p role="status" className="flex h-52 w-52 items-center justify-center rounded-lg border border-dashed border-slate-600 px-4 text-center text-[10px] text-slate-400">QR image unavailable. Upload is pending or the configured URL could not be loaded.</p>
-                : <img
-                    src={selectedPaymentRail.qr_image_url || fallbackPaymentRails.find((item) => item.rail === selectedPaymentRail.rail)?.qr_image_url}
-                    alt={`${selectedPaymentRail.rail} payment QR code`}
-                    className="h-52 w-52 rounded-lg bg-white object-contain p-1"
-                    loading="lazy"
-                    onError={() => setUnavailableQrRails((current) => ({ ...current, [selectedPaymentRail.rail]: true }))}
-                  />}
+                : <button
+                    type="button"
+                    onClick={() => setZoomedQr(selectedPaymentRail.qr_image_url)}
+                    aria-label={`Zoom ${selectedPaymentRail.rail} payment QR code`}
+                    className="rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-300"
+                  >
+                    <img
+                      src={selectedPaymentRail.qr_image_url || fallbackPaymentRails.find((item) => item.rail === selectedPaymentRail.rail)?.qr_image_url}
+                      alt={`${selectedPaymentRail.rail} payment QR code`}
+                      className="h-52 w-52 rounded-lg bg-white object-contain p-1"
+                      loading="lazy"
+                      onError={() => setUnavailableQrRails((current) => ({ ...current, [selectedPaymentRail.rail]: true }))}
+                    />
+                  </button>}
             </div>
             <p className="text-center text-[10px] text-amber-200">Use the unique reference number shown in your payment app. Enter that exact reference below so Admin can verify your payment.</p>
             <input value={refNo} onChange={(e) => setRefNo(e.target.value)} required minLength={1} placeholder="Unique payment reference #" autoComplete="off" className="w-full rounded-xl bg-slate-800 p-2.5" />
@@ -223,7 +246,11 @@ export const WalletPage: React.FC = () => {
         ) : <p className="rounded-xl bg-slate-950/60 p-3 text-center text-[10px] text-slate-400">Select GCash or Maya and a valid amount to reveal that payment QR and reference instructions.</p>}
         <button type="submit" disabled={busy || !selectedPaymentRail || !validCashInAmount} className="w-full rounded-xl bg-emerald-500 py-2.5 font-bold text-slate-950 disabled:opacity-50">Submit Cash-In Proof</button>
       </form>
-      <form onSubmit={submitCashOut} className="space-y-2 border-t border-slate-800 pt-3 text-xs">
+      {qaAccount ? (
+        <p className="rounded-xl border border-fuchsia-400/30 bg-fuchsia-500/10 p-3 text-xs text-fuchsia-200">
+          QA / TEST account: real cash-out is disabled. QA activity is never payout-eligible.
+        </p>
+      ) : <form onSubmit={submitCashOut} className="space-y-2 border-t border-slate-800 pt-3 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-Out Request</h3>
         <input
           type="number"
@@ -263,8 +290,25 @@ export const WalletPage: React.FC = () => {
         <button type="submit" disabled={busy || !capacityLoaded || cashOutAmount < MIN_CASH_OUT_PHP || cashOutAmount > eligibleBalance || cashOutAmount > remainingDailyCap} className="w-full rounded-xl bg-amber-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">
           Request Eligible Cash-Out
         </button>
-      </form>
+      </form>}
       {msg && <p role="status" className="text-xs text-amber-300">{msg}</p>}
+      {zoomedQr && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-950/95 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Fullscreen payment QR code"
+          onClick={() => setZoomedQr(null)}
+        >
+          <button type="button" onClick={() => setZoomedQr(null)} className="absolute right-4 top-4 rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white">Close</button>
+          <img
+            src={zoomedQr}
+            alt={`${selectedPaymentRail?.rail ?? "Payment"} payment QR code, enlarged`}
+            className="max-h-[85vh] max-w-[95vw] rounded-xl bg-white object-contain p-2"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 };

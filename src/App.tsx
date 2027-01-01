@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "./lib/supabase";
 import { audioEngine, MusicMode } from "./lib/audioEngine";
-import { getCurrentUserProfile, isSuperAdmin } from "./lib/adminGuard";
+import { getCurrentUserProfile, isSuperAdmin, QA_TIMER_EMAIL } from "./lib/adminGuard";
 import { SplashScreen } from "./components/SplashScreen";
 import { AuthScreen } from "./components/AuthScreen";
 import { AudioPlayerBar } from "./components/AudioPlayerBar";
@@ -32,6 +32,8 @@ export default function App() {
   const [sessionReady, setSessionReady] = useState(false);
   const [isAuthed, setIsAuthed] = useState(false);
   const [adminAccess, setAdminAccess] = useState(false);
+  const [qaAccount, setQaAccount] = useState(false);
+  const [qaTestMode, setQaTestMode] = useState(false);
   const [profile, setProfile] = useState<{ username: string; role: string } | null>(null);
   const [tab, setTab] = useState("farm");
   const [musicMode, setMusicMode] = useState<MusicMode>("game_bgm");
@@ -43,9 +45,22 @@ export default function App() {
 
   const hydrateUser = async () => {
     const prof = await getCurrentUserProfile();
-    setAdminAccess(isSuperAdmin(prof));
-    setProfile(prof ? { username: prof.username, role: prof.role } : null);
-    if (prof) {
+    const { data: authData } = await supabase.auth.getUser();
+    const currentProfile = authData.user && prof?.id === authData.user.id ? prof : null;
+    const authorizedAdmin = isSuperAdmin(currentProfile);
+    setAdminAccess(authorizedAdmin);
+    const isQaAccount = authData.user?.email?.toLowerCase() === QA_TIMER_EMAIL;
+    setQaAccount(isQaAccount);
+    if (isQaAccount) {
+      const { data, error } = await supabase.rpc("etap_qa_timer_enabled");
+      setQaTestMode(!error && Boolean(data));
+      if (error) console.warn("QA timer override unavailable:", error.message);
+    } else {
+      setQaTestMode(false);
+    }
+    if (!authorizedAdmin) setTab((current) => current === "admin" ? "farm" : current);
+    setProfile(currentProfile ? { username: currentProfile.username, role: currentProfile.role } : null);
+    if (currentProfile) {
       const w = await loadWallet();
       setWallet({
         coins: w.coins,
@@ -56,6 +71,7 @@ export default function App() {
   };
 
   useEffect(() => {
+    let hydrateTimer: number | null = null;
     supabase.auth.getSession().then(async ({ data }) => {
       const authed = Boolean(data.session);
       setIsAuthed(authed);
@@ -63,10 +79,16 @@ export default function App() {
       setSessionReady(true);
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       const authed = Boolean(session);
       setIsAuthed(authed);
-      if (authed) await hydrateUser();
+      setAdminAccess(false);
+      setQaAccount(false);
+      setQaTestMode(false);
+      setProfile(null);
+      setTab("farm");
+      if (hydrateTimer !== null) window.clearTimeout(hydrateTimer);
+      if (authed) hydrateTimer = window.setTimeout(() => { void hydrateUser(); }, 0);
     });
 
     supabase
@@ -79,7 +101,10 @@ export default function App() {
         if (data) setLatestUpdate(data as AppUpdate);
       });
 
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      if (hydrateTimer !== null) window.clearTimeout(hydrateTimer);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   const handleEnterFromSplash = async () => {
@@ -106,6 +131,10 @@ export default function App() {
 
   const showUpdate =
     latestUpdate && (latestUpdate.is_mandatory || dismissedVersion !== latestUpdate.version_code);
+  const navigate = (nextTab: string) => {
+    if (nextTab === "admin" && !adminAccess) return;
+    setTab(nextTab);
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-10">
@@ -126,6 +155,7 @@ export default function App() {
         <div className="flex items-center justify-between">
           <h1 className="font-extrabold text-amber-400 text-lg">E-TAP FARM</h1>
           {adminAccess && <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">SUPER ADMIN</span>}
+          {qaAccount && <span className="text-[10px] px-2 py-0.5 rounded border border-fuchsia-400/40 bg-fuchsia-500/15 text-fuchsia-200">QA / TEST{qaTestMode ? " · 1s TIMER" : ""} · PAYOUTS DISABLED</span>}
         </div>
 
         <AudioPlayerBar
@@ -139,7 +169,7 @@ export default function App() {
         <CharacterHeader
           username={profile?.username ?? "Farmer"}
           role={profile?.role ?? "player"}
-          onNavigate={setTab}
+          onNavigate={navigate}
         />
 
         <LayoutHUD
@@ -148,7 +178,7 @@ export default function App() {
           bvs={wallet.bvs}
           isSuperAdmin={adminAccess}
           activeTab={tab}
-          onSelectTab={setTab}
+          onSelectTab={navigate}
         />
 
         <MissionsPanel />

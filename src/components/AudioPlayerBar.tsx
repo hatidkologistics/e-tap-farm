@@ -7,7 +7,7 @@ interface Props {
 }
 
 export const AudioPlayerBar: React.FC<Props> = ({ mode, onChangeMode }) => {
-  const [vol, setVol] = useState(0.7);
+  const [vol, setVol] = useState(() => audioEngine.getVolume());
   const track = audioEngine.getCurrentTrack();
 
   return (
