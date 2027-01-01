@@ -31,6 +31,7 @@ export const CityPage: React.FC = () => {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [lastProduct, setLastProduct] = useState<Record<string, string>>({});
+  const [activeBuildingKey, setActiveBuildingKey] = useState(buildings[0].key);
 
   useEffect(() => {
     let active = true;
@@ -100,63 +101,88 @@ export const CityPage: React.FC = () => {
     }
   };
 
+  const activeBuilding = buildings.find((building) => building.key === activeBuildingKey) ?? buildings[0];
+  const activeState = buildingState[activeBuilding.key] ?? activeBuilding;
+  const activeEfficiency = buildingEfficiency(activeState.durability);
+  const activeBusy = busy === activeBuilding.key || (busy?.startsWith(`${activeBuilding.key}:`) ?? false);
+  const activeRecipe = selectedRecipes[activeBuilding.key] ?? activeBuilding.recipes[0].key;
+  const activeDetails = recipeDetails[activeRecipe];
+  const activeMissingInputs = activeDetails?.inputKeys.filter((inputKey) => (inventory[inputKey] ?? 0) < 1) ?? [];
+  const canProcess = inventoryLoaded && activeMissingInputs.length === 0;
+
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+    <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
       <div>
-        <h2 className="font-bold text-amber-300">City Processing & Repair</h2>
-        <p className="mt-1 text-xs text-slate-400">Run cross-building recipes and maintain durability. Below 50 durability, production efficiency is reduced; repair uses non-withdrawable soft points.</p>
+        <h2 className="font-bold text-amber-300">Harvest City</h2>
+        <p className="mt-1 text-xs text-slate-400">Choose a district to process farm goods. Repair buildings with soft points; production is reduced below 50% durability.</p>
       </div>
-      <div className="space-y-2">
-        {buildings.map((building) => {
-          const current = buildingState[building.key] ?? building;
-          const efficiency = buildingEfficiency(current.durability);
-          const isBusy = busy === building.key || (busy?.startsWith(`${building.key}:`) ?? false);
-          const selectedRecipe = selectedRecipes[building.key] ?? building.recipes[0].key;
-          const selectedDetails = recipeDetails[selectedRecipe];
-          const missingInputs = selectedDetails?.inputKeys.filter((inputKey) => (inventory[inputKey] ?? 0) < 1) ?? [];
-          const canProcess = inventoryLoaded && missingInputs.length === 0;
-          return (
-            <article key={building.key} className="rounded-xl border border-slate-700 bg-slate-950/60 p-3">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold">{building.icon} {building.name} <span className="text-[10px] font-medium text-slate-500">Lv. {current.level}</span></h3>
-                </div>
-                <span className={`shrink-0 text-[10px] font-bold ${efficiency < 100 ? "text-amber-300" : "text-emerald-300"}`}>{efficiency}% efficiency</span>
-              </div>
-              <div className="mt-2 flex items-center gap-2">
-                <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={`${building.name} durability`} aria-valuenow={current.durability} aria-valuemin={0} aria-valuemax={100}>
-                  <div className={`h-full rounded-full ${current.durability < 50 ? "bg-rose-400" : "bg-emerald-400"}`} style={{ width: `${current.durability}%` }} />
-                </div>
-                <span className="w-8 text-right text-[10px] text-slate-400">{current.durability}%</span>
-              </div>
-              {current.durability < 50 && <p className="mt-1 text-[10px] font-semibold text-rose-300">Below 50% durability: 50% efficiency penalty; recipe output is reduced to 1 item.</p>}
-              {lastProduct[building.key] && <p className="mt-2 text-[10px] text-emerald-300">Latest: {lastProduct[building.key]}</p>}
-              <div className="mt-2 space-y-2">
-                <select
-                  value={selectedRecipe}
-                  onChange={(event) => setSelectedRecipes((currentRecipes) => ({ ...currentRecipes, [building.key]: event.target.value }))}
-                  className="w-full rounded-lg bg-slate-800 p-2 text-[10px]"
-                  aria-label={`${building.name} recipe`}
-                >
-                  {building.recipes.map((recipe) => <option key={recipe.key} value={recipe.key}>{recipe.label}</option>)}
-                </select>
-                <p className="text-[10px] text-slate-400">
-                  Requires: {selectedDetails.input} · Available: {selectedDetails.inputKeys.map((key) => `${key} ${inventory[key] ?? 0}`).join(", ")}
-                </p>
-                {!inventoryLoaded
-                  ? <p className="text-[10px] text-slate-500">Checking required input…</p>
-                  : missingInputs.length > 0
-                    ? <p className="text-[10px] text-rose-300">Missing required input: {missingInputs.join(", ")}</p>
-                    : <p className="text-[10px] text-emerald-300">Required inputs available.</p>}
-                <div className="flex gap-2">
-                  <button type="button" disabled={isBusy || !canProcess || current.durability <= 0} onClick={() => performRecipe(building.key, selectedRecipe)} className="flex-1 rounded-lg bg-amber-500/15 px-3 py-1.5 text-[10px] font-bold text-amber-200 disabled:opacity-40">{isBusy ? "Working..." : "Process"}</button>
-                  <button type="button" disabled={isBusy || current.durability >= 100} onClick={() => repair(building.key)} className="rounded-lg bg-sky-500/20 px-3 py-1.5 text-[10px] font-bold text-sky-200 disabled:opacity-40">Repair ({building.repairCost} SP)</button>
-                </div>
-              </div>
-            </article>
-          );
-        })}
+      <div className="relative overflow-hidden rounded-2xl border border-sky-300/20 bg-gradient-to-b from-sky-700 via-cyan-800 to-emerald-950 p-3 sm:p-4">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-emerald-800/60" />
+        <div className="relative grid grid-cols-2 gap-2 sm:grid-cols-5 sm:gap-3" role="group" aria-label="City districts">
+          {buildings.map((building, index) => {
+            const state = buildingState[building.key] ?? building;
+            const selected = building.key === activeBuilding.key;
+            return (
+              <button
+                key={building.key}
+                type="button"
+                onClick={() => setActiveBuildingKey(building.key)}
+                aria-pressed={selected}
+                className={`relative flex min-h-28 flex-col items-center justify-center overflow-hidden rounded-2xl border px-2 py-3 text-center transition sm:min-h-36 ${
+                  selected ? "border-amber-200 bg-amber-300/20 ring-2 ring-amber-200/70" : "border-white/15 bg-slate-950/45 hover:bg-slate-950/65"
+                }`}
+              >
+                <span className="absolute inset-x-2 bottom-2 h-3 rounded-full bg-slate-950/50 shadow-inner" />
+                <span className="relative text-3xl drop-shadow sm:text-4xl">{building.icon}</span>
+                <span className="relative mt-2 text-[10px] font-bold text-white">{building.name}</span>
+                <span className={`relative mt-1 text-[9px] font-bold ${state.durability < 50 ? "text-rose-200" : "text-emerald-200"}`}>{state.durability}% · Lv.{state.level}</span>
+                {index === 0 && <span className="absolute right-2 top-1 text-[9px] text-sky-100">🏘️</span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="relative mt-3 flex items-center justify-between rounded-xl bg-slate-950/65 px-3 py-2 text-[10px] text-slate-200">
+          <span>District network · farm-to-market goods route</span>
+          <span>📦 {Object.values(inventory).reduce((sum, quantity) => sum + quantity, 0)} goods</span>
+        </div>
       </div>
+      <article className="rounded-2xl border border-slate-700 bg-slate-950/75 p-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold">{activeBuilding.icon} {activeBuilding.name}</h3>
+            <p className="text-[10px] text-slate-400">District level {activeState.level} · {activeEfficiency}% efficiency</p>
+          </div>
+          <span className="text-2xl">{lastProduct[activeBuilding.key] ? "✨" : "🏭"}</span>
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={`${activeBuilding.name} durability`} aria-valuenow={activeState.durability} aria-valuemin={0} aria-valuemax={100}>
+            <div className={`h-full rounded-full transition-all ${activeState.durability < 50 ? "bg-rose-400" : "bg-emerald-400"}`} style={{ width: `${activeState.durability}%` }} />
+          </div>
+          <span className="w-10 text-right text-[10px] text-slate-300">{activeState.durability}%</span>
+        </div>
+        {activeState.durability < 50 && <p className="mt-2 rounded-lg bg-rose-500/10 px-2 py-1.5 text-[10px] font-semibold text-rose-300">Below 50% durability: 50% efficiency penalty; recipe output is reduced to 1 item.</p>}
+        {lastProduct[activeBuilding.key] && <p className="mt-2 text-[10px] text-emerald-300">Latest: {lastProduct[activeBuilding.key]}</p>}
+        <div className="mt-3 space-y-2">
+          <select
+            value={activeRecipe}
+            onChange={(event) => setSelectedRecipes((current) => ({ ...current, [activeBuilding.key]: event.target.value }))}
+            className="w-full rounded-lg bg-slate-800 p-2.5 text-xs"
+            aria-label={`${activeBuilding.name} recipe`}
+          >
+            {activeBuilding.recipes.map((recipe) => <option key={recipe.key} value={recipe.key}>{recipe.label}</option>)}
+          </select>
+          <p className="text-[10px] text-slate-400">Requires: {activeDetails.input} · Available: {activeDetails.inputKeys.map((key) => `${key} ${inventory[key] ?? 0}`).join(", ")}</p>
+          {!inventoryLoaded
+            ? <p className="text-[10px] text-slate-500">Checking required input…</p>
+            : activeMissingInputs.length > 0
+              ? <p className="text-[10px] text-rose-300">Missing required input: {activeMissingInputs.join(", ")}</p>
+              : <p className="text-[10px] text-emerald-300">Required inputs available.</p>}
+          <div className="flex gap-2">
+            <button type="button" disabled={activeBusy || !canProcess || activeState.durability <= 0} onClick={() => performRecipe(activeBuilding.key, activeRecipe)} className="flex-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-40">{activeBusy ? "Working..." : "Process"}</button>
+            <button type="button" disabled={activeBusy || activeState.durability >= 100} onClick={() => repair(activeBuilding.key)} className="rounded-lg bg-sky-500/20 px-3 py-2 text-xs font-bold text-sky-200 disabled:opacity-40">Repair ({activeBuilding.repairCost} SP)</button>
+          </div>
+        </div>
+      </article>
       {message && <p role="status" className="text-xs text-amber-300">{message}</p>}
     </section>
   );

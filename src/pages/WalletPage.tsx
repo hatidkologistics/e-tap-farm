@@ -16,7 +16,7 @@ const cashInPresets = [100, 300, 500, 1000, 2500];
 const cashOutPresets = [100, 200, 500, 1000];
 
 export const WalletPage: React.FC = () => {
-  const [amount, setAmount] = useState(300);
+  const [amount, setAmount] = useState<number | null>(null);
   const [cashOutAmount, setCashOutAmount] = useState(MIN_CASH_OUT_PHP);
   const [rail, setRail] = useState("");
   const [cashOutRail, setCashOutRail] = useState<"gcash" | "maya">("gcash");
@@ -34,6 +34,8 @@ export const WalletPage: React.FC = () => {
   const remainingDailyCap = Math.max(0, Number((dailyCap - dailyCapUsed).toFixed(2)));
   const cashOutFee = computeCashOutFee(cashOutAmount);
   const estimatedNetPayout = Number((cashOutAmount - cashOutFee).toFixed(2));
+  const validCashInAmount = amount !== null && Number.isFinite(amount) && amount > 0 && Number(amount.toFixed(2)) === amount;
+  const selectedPaymentRail = paymentRails.find((paymentRail) => paymentRail.rail === rail);
 
   const loadCashOutCapacity = async () => {
     setCapacityLoaded(false);
@@ -75,7 +77,6 @@ export const WalletPage: React.FC = () => {
         .order("rail");
       if (error) {
         setPaymentRails(fallbackPaymentRails);
-        setRail((currentRail) => fallbackPaymentRails.some((item) => item.rail === currentRail) ? currentRail : "gcash");
         setMsg(`Payment-rail settings unavailable; showing built-in QR codes. ${error.message}`);
         return;
       }
@@ -95,11 +96,6 @@ export const WalletPage: React.FC = () => {
         .filter((item): item is PaymentRailConfig => item !== null);
       const railsToShow = activeRails.length ? activeRails : fallbackPaymentRails;
       setPaymentRails(railsToShow);
-      setRail((currentRail) => (
-        railsToShow.some((item) => item.rail === currentRail)
-          ? currentRail
-          : railsToShow[0]?.rail ?? ""
-      ));
     };
 
     void loadPaymentRails();
@@ -114,6 +110,10 @@ export const WalletPage: React.FC = () => {
     }
     if (!rail) {
       setMsg("There are no active payment rails available.");
+      return;
+    }
+    if (!validCashInAmount) {
+      setMsg("Choose a cash-in preset or enter a valid amount greater than ₱0 with up to two decimal places.");
       return;
     }
     setBusy(true);
@@ -169,43 +169,59 @@ export const WalletPage: React.FC = () => {
       <p className="text-[10px] text-slate-500">{economyFraming} Soft points are separate from eligible withdrawable PHP.</p>
       <form onSubmit={submitCashIn} className="space-y-2 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-In</h3>
-        <div className="rounded-xl border border-emerald-500/30 bg-slate-950/70 p-3 space-y-2">
-          {paymentRails.length ? paymentRails.map((paymentRail) => (
-            <div key={paymentRail.rail} className="flex flex-col items-center gap-2 rounded-lg bg-slate-900 p-3">
-              <span className="rounded-full bg-sky-500/15 px-3 py-1 font-bold uppercase text-sky-200">{paymentRail.rail}</span>
-              {unavailableQrRails[paymentRail.rail]
-                ? <p role="status" className="flex h-52 w-52 items-center justify-center rounded-lg border border-dashed border-slate-600 px-4 text-center text-[10px] text-slate-400">QR image unavailable. Upload is pending or the configured URL could not be loaded.</p>
-                : <img
-                    src={paymentRail.qr_image_url || fallbackPaymentRails.find((item) => item.rail === paymentRail.rail)?.qr_image_url}
-                    alt={`${paymentRail.rail} payment QR code`}
-                    className="h-52 w-52 rounded-lg bg-white object-contain p-1"
-                    loading="lazy"
-                    onError={() => setUnavailableQrRails((current) => ({ ...current, [paymentRail.rail]: true }))}
-                  />}
-              <p className="text-center text-[10px] text-amber-200">Include your unique reference number with your payment proof.</p>
-            </div>
-          )) : <p className="text-slate-400">No payment QR codes are currently available.</p>}
-        </div>
         <select
           value={rail}
-          onChange={(e) => setRail(e.target.value)}
+          onChange={(e) => {
+            setRail(e.target.value);
+            setRefNo("");
+          }}
           required
           disabled={!paymentRails.length}
           className="w-full rounded-xl bg-slate-800 p-2.5 disabled:opacity-50"
           aria-label="Cash-in payment rail"
         >
+          <option value="" disabled>Select payment channel</option>
           {paymentRails.map((paymentRail) => <option key={paymentRail.rail} value={paymentRail.rail}>{paymentRail.rail}</option>)}
         </select>
-        <input type="number" min={50} step="0.01" value={amount} onChange={(e) => setAmount(Number(e.target.value))} className="w-full rounded-xl bg-slate-800 p-2.5" />
+        <input
+          type="number"
+          min={0.01}
+          step="0.01"
+          value={amount ?? ""}
+          onChange={(e) => {
+            setRefNo("");
+            setAmount(e.target.value === "" ? null : Number(e.target.value));
+          }}
+          className="w-full rounded-xl bg-slate-800 p-2.5"
+          aria-label="Cash-in amount in Philippine pesos"
+          placeholder="Choose a preset or enter an amount"
+        />
         <div className="flex flex-wrap gap-1.5" aria-label="Cash-in amount presets">
           {cashInPresets.map((preset) => (
-            <button key={preset} type="button" onClick={() => setAmount(preset)} className="rounded-lg bg-slate-800 px-2.5 py-1.5 text-slate-200">
+            <button key={preset} type="button" onClick={() => { setRefNo(""); setAmount(preset); }} aria-pressed={amount === preset} className={`rounded-lg px-2.5 py-1.5 ${amount === preset ? "bg-emerald-500 text-slate-950" : "bg-slate-800 text-slate-200"}`}>
               ₱{preset.toLocaleString("en-PH")}
             </button>
           ))}
         </div>
-        <input value={refNo} onChange={(e) => setRefNo(e.target.value)} required minLength={1} placeholder="Unique payment reference #" autoComplete="off" className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <button type="submit" disabled={busy || !paymentRails.length} className="w-full rounded-xl bg-emerald-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">Submit Cash-In Proof</button>
+        {selectedPaymentRail && validCashInAmount ? (
+          <div className="space-y-3 rounded-xl border border-emerald-500/30 bg-slate-950/70 p-3">
+            <div className="flex flex-col items-center gap-2 rounded-lg bg-slate-900 p-3">
+              <span className="rounded-full bg-sky-500/15 px-3 py-1 font-bold uppercase text-sky-200">{selectedPaymentRail.rail} · ₱{amount.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</span>
+              {unavailableQrRails[selectedPaymentRail.rail]
+                ? <p role="status" className="flex h-52 w-52 items-center justify-center rounded-lg border border-dashed border-slate-600 px-4 text-center text-[10px] text-slate-400">QR image unavailable. Upload is pending or the configured URL could not be loaded.</p>
+                : <img
+                    src={selectedPaymentRail.qr_image_url || fallbackPaymentRails.find((item) => item.rail === selectedPaymentRail.rail)?.qr_image_url}
+                    alt={`${selectedPaymentRail.rail} payment QR code`}
+                    className="h-52 w-52 rounded-lg bg-white object-contain p-1"
+                    loading="lazy"
+                    onError={() => setUnavailableQrRails((current) => ({ ...current, [selectedPaymentRail.rail]: true }))}
+                  />}
+            </div>
+            <p className="text-center text-[10px] text-amber-200">Use the unique reference number shown in your payment app. Enter that exact reference below so Admin can verify your payment.</p>
+            <input value={refNo} onChange={(e) => setRefNo(e.target.value)} required minLength={1} placeholder="Unique payment reference #" autoComplete="off" className="w-full rounded-xl bg-slate-800 p-2.5" />
+          </div>
+        ) : <p className="rounded-xl bg-slate-950/60 p-3 text-center text-[10px] text-slate-400">Select GCash or Maya and a valid amount to reveal that payment QR and reference instructions.</p>}
+        <button type="submit" disabled={busy || !selectedPaymentRail || !validCashInAmount} className="w-full rounded-xl bg-emerald-500 py-2.5 font-bold text-slate-950 disabled:opacity-50">Submit Cash-In Proof</button>
       </form>
       <form onSubmit={submitCashOut} className="space-y-2 border-t border-slate-800 pt-3 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-Out Request</h3>
