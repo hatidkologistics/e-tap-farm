@@ -2,10 +2,14 @@ import { supabase } from "./supabase";
 
 export interface CurrentUserProfile {
   id: string;
+  email: string;
   username: string;
   role: "player" | "moderator" | "super_admin";
   status: "active" | "soft_hold" | "hard_lock" | "banned";
 }
+
+export const SUPER_ADMIN_EMAIL = "hatidkologistics@gmail.com";
+export const QA_TIMER_EMAIL = "monskiealala@gmail.com";
 
 export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null> {
   const {
@@ -22,9 +26,13 @@ export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null
     .maybeSingle();
 
   if (error || !data) return null;
-  return data as CurrentUserProfile;
+  return { ...data, email: user.email ?? "" } as CurrentUserProfile;
 }
 
 export function isSuperAdmin(profile: CurrentUserProfile | null): boolean {
-  return Boolean(profile && profile.role === "super_admin" && profile.status === "active");
+  return Boolean(
+    profile
+    && profile.email.toLowerCase() === SUPER_ADMIN_EMAIL
+    && profile.status === "active"
+  );
 }

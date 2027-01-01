@@ -25,3 +25,18 @@ where rail = 'maya';
 ```
 
 Replace `<PROJECT_REF>` with the Supabase project reference. The migration forces `hide_account_details = true` for every configured rail.
+
+## Super Admin dashboard and QA timer
+
+Apply `supabase/migrations/20270101070000_super_admin_dashboard.sql` after the existing migrations. It adds the email-guarded admin dashboard RPCs, audio upload permissions, campaign workflow, and the `farm_offline_eligible()` compatibility definition; the QA account remains ineligible for offline actions and payouts. `pureF2pCashOutAllowed` remains `false`.
+
+The one-second farm timer is disabled by default. To enable it only in a QA or staging Supabase project, use a trusted database/service-role connection to configure:
+
+```sql
+insert into public.etap_runtime_settings (key, value_json)
+values ('runtime', '{"environment":"staging","qa_timer_override":true}'::jsonb)
+on conflict (key) do update
+set value_json = excluded.value_json, updated_at = now();
+```
+
+Use `"environment":"qa"` for a QA project. Do not set this flag in production. The override applies only to `monskiealala@gmail.com`, is visibly badged in the client, never enables offline actions, and is explicitly blocked from cash-out even if its eligibility row is accidentally changed.

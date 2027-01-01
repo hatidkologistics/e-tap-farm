@@ -60,6 +60,7 @@ class AudioEngine {
         this.volume = Math.max(0, Math.min(1, settings.value_json.default_volume));
       }
     }
+    if (this.globalMute) this.musicEl?.pause();
 
     const list = (assets || []) as AudioAsset[];
     this.playlist = list.filter((a) => a.category === "playlist");
@@ -132,6 +133,10 @@ class AudioEngine {
 
   getCurrentTrack() {
     return this.playlist[this.trackIndex] || null;
+  }
+
+  getVolume() {
+    return this.volume;
   }
 
   private async logError(severity: "info" | "warn" | "critical", message: string, payload: Record<string, unknown>) {

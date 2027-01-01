@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { audioEngine } from "../lib/audioEngine";
+import { SUPER_ADMIN_EMAIL } from "../lib/adminGuard";
+import { CASH_OUT_FEE_PCT, DAILY_PAYOUT_CAP_PCT, MIN_CASH_OUT_PHP } from "../config/economy";
 
 interface CashInRequest {
   id: number;
@@ -19,256 +22,530 @@ interface CashOutRequest {
   created_at: string;
 }
 
+interface DashboardSummary {
+  total_users: number;
+  active_users: number;
+  offline_users: number;
+  treasury_php: number;
+  reserve_limit_php: number;
+}
+
+interface AudioAsset {
+  id: string;
+  slot_key: string | null;
+  title: string;
+  category: "bgm" | "playlist" | "sfx" | "notification";
+  file_url: string;
+  sort_order: number;
+  is_active: boolean;
+}
+
+interface Campaign {
+  id: string;
+  title: string;
+  creative_url: string | null;
+  status: "pending" | "approved" | "rejected" | "paused";
+  starts_at: string | null;
+  ends_at: string | null;
+  impression_cap: number | null;
+  impressions: number;
+  clicks: number;
+  reports: number;
+  created_at: string;
+}
+
+interface AuditEntry {
+  id: number;
+  actor_id: string | null;
+  action: string;
+  entity_table: string;
+  entity_id: string | null;
+  old_status: string | null;
+  new_status: string | null;
+  created_at: string;
+}
+
+interface SystemError {
+  id: string;
+  severity: string;
+  module: string;
+  message: string;
+  is_resolved: boolean;
+}
+
+const emptySummary: DashboardSummary = {
+  total_users: 0,
+  active_users: 0,
+  offline_users: 0,
+  treasury_php: 0,
+  reserve_limit_php: 0,
+};
+
+const inputClass = "w-full rounded-xl bg-slate-800 p-2.5 text-xs";
+const cardClass = "space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-4";
+
+const localDateTime = (value: string | null) => {
+  if (!value) return "";
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
 export const AdminDashboard: React.FC = () => {
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<"bgm" | "playlist" | "sfx" | "notification">("playlist");
-  const [slotKey, setSlotKey] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const [updVersion, setUpdVersion] = useState("v1.0.1");
-  const [updTitle, setUpdTitle] = useState("");
-  const [updSummary, setUpdSummary] = useState("");
-  const [errors, setErrors] = useState<Array<{ id: string; severity: string; module: string; message: string; is_resolved: boolean }>>([]);
-  const [status, setStatus] = useState<string | null>(null);
-  const [isSettlementAdmin, setIsSettlementAdmin] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [summary, setSummary] = useState<DashboardSummary>(emptySummary);
+  const [reserveLimit, setReserveLimit] = useState("0");
   const [cashInRequests, setCashInRequests] = useState<CashInRequest[]>([]);
   const [cashOutRequests, setCashOutRequests] = useState<CashOutRequest[]>([]);
   const [cashOutNotes, setCashOutNotes] = useState<Record<number, string>>({});
-  const [queueError, setQueueError] = useState<string | null>(null);
-  const [settlementBusy, setSettlementBusy] = useState<string | null>(null);
+  const [assets, setAssets] = useState<AudioAsset[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
+  const [errors, setErrors] = useState<SystemError[]>([]);
+  const [defaultVolume, setDefaultVolume] = useState(0.7);
+  const [globalMute, setGlobalMute] = useState(false);
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState<AudioAsset["category"]>("playlist");
+  const [slotKey, setSlotKey] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [updateVersion, setUpdateVersion] = useState("v1.0.1");
+  const [updateTitle, setUpdateTitle] = useState("");
+  const [updateSummary, setUpdateSummary] = useState("");
+  const [scheduleDrafts, setScheduleDrafts] = useState<Record<string, { starts: string; ends: string; cap: string }>>({});
+  const [cashOutNotesBusy, setCashOutNotesBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const loadErrors = async () => {
-    const { data } = await supabase
-      .from("system_errors")
-      .select("id,severity,module,message,is_resolved")
-      .order("created_at", { ascending: false })
-      .limit(20);
-    setErrors((data || []) as any);
-  };
-
-  const loadSettlementQueue = async () => {
-    const [cashIns, cashOuts] = await Promise.all([
-      supabase
-        .from("cash_in_requests")
-        .select("id,amount,payment_rail,reference_number,created_at")
-        .eq("status", "pending")
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("cash_out_requests")
-        .select("id,amount_php,payment_rail,payout_destination,fee_php,net_php,created_at")
-        .eq("status", "pending")
-        .order("created_at", { ascending: true }),
+  const loadDashboard = async () => {
+    const [
+      overview,
+      cashIns,
+      cashOuts,
+      audio,
+      audioSettings,
+      campaignsResult,
+      audit,
+      systemErrors,
+    ] = await Promise.all([
+      supabase.rpc("admin_get_dashboard"),
+      supabase.from("cash_in_requests").select("id,amount,payment_rail,reference_number,created_at").eq("status", "pending").order("created_at"),
+      supabase.from("cash_out_requests").select("id,amount_php,payment_rail,payout_destination,fee_php,net_php,created_at").eq("status", "pending").order("created_at"),
+      supabase.from("audio_assets").select("id,slot_key,title,category,file_url,sort_order,is_active").order("sort_order"),
+      supabase.from("system_settings").select("value_json").eq("key", "audio_global").maybeSingle(),
+      supabase.from("etap_ad_campaigns").select("id,title,creative_url,status,starts_at,ends_at,impression_cap,impressions,clicks,reports,created_at").order("created_at", { ascending: false }),
+      supabase.from("admin_audit_logs").select("id,actor_id,action,entity_table,entity_id,old_status,new_status,created_at").order("created_at", { ascending: false }).limit(25),
+      supabase.from("system_errors").select("id,severity,module,message,is_resolved").order("created_at", { ascending: false }).limit(20),
     ]);
 
-    if (cashIns.error || cashOuts.error) {
-      setQueueError(cashIns.error?.message ?? cashOuts.error?.message ?? "Could not load settlement requests.");
-      return;
+    const loadErrors = [
+      overview.error && `Dashboard summary: ${overview.error.message}`,
+      cashIns.error && `Cash-in queue: ${cashIns.error.message}`,
+      cashOuts.error && `Cash-out queue: ${cashOuts.error.message}`,
+      audio.error && `Audio manager: ${audio.error.message}`,
+      audioSettings.error && `Audio settings: ${audioSettings.error.message}`,
+      campaignsResult.error && `Ad submissions: ${campaignsResult.error.message}`,
+      audit.error && `Audit log: ${audit.error.message}`,
+      systemErrors.error && `Health logs: ${systemErrors.error.message}`,
+    ].filter(Boolean);
+    setLoadError(loadErrors.length ? loadErrors.join(" · ") : null);
+    if (overview.data) {
+      const current = overview.data as DashboardSummary;
+      setSummary(current);
+      setReserveLimit(String(current.reserve_limit_php));
     }
-
-    setCashInRequests((cashIns.data ?? []) as CashInRequest[]);
-    setCashOutRequests((cashOuts.data ?? []) as CashOutRequest[]);
-    setQueueError(null);
+    if (cashIns.data) setCashInRequests(cashIns.data as CashInRequest[]);
+    if (cashOuts.data) setCashOutRequests(cashOuts.data as CashOutRequest[]);
+    if (audio.data) setAssets(audio.data as AudioAsset[]);
+    if (campaignsResult.data) setCampaigns(campaignsResult.data as Campaign[]);
+    if (audit.data) setAuditEntries(audit.data as AuditEntry[]);
+    if (systemErrors.data) setErrors(systemErrors.data as SystemError[]);
+    const settings = audioSettings.data?.value_json as { default_volume?: number; global_mute?: boolean } | null;
+    if (settings) {
+      if (typeof settings.default_volume === "number") setDefaultVolume(settings.default_volume);
+      setGlobalMute(Boolean(settings.global_mute));
+    }
   };
 
   useEffect(() => {
-    loadErrors();
-  }, []);
-
-  useEffect(() => {
-    const checkSettlementAdmin = async () => {
+    let active = true;
+    const authorize = async () => {
       const { data, error } = await supabase.auth.getUser();
-      if (error) {
-        setQueueError(error.message);
-        return;
-      }
-
-      const authorized = data.user?.email?.toLowerCase() === "hatidkologistics@gmail.com";
-      setIsSettlementAdmin(authorized);
-      if (authorized) await loadSettlementQueue();
+      if (!active) return;
+      const allowed = !error && data.user?.email?.toLowerCase() === SUPER_ADMIN_EMAIL;
+      setAuthorized(allowed);
+      setAuthChecked(true);
+      if (allowed) await loadDashboard();
     };
-
-    void checkSettlementAdmin();
+    void authorize();
+    return () => { active = false; };
   }, []);
 
   const approveCashIn = async (requestId: number) => {
-    setSettlementBusy(`cash-in:${requestId}`);
+    setBusy(true);
     try {
       const { error } = await supabase.rpc("approve_cash_in", { request_id: requestId });
-      if (error) {
-        setStatus(error.message);
-      } else {
+      if (error) setStatus(error.message);
+      else {
         setStatus("Cash-in request approved.");
-        await loadSettlementQueue();
+        await loadDashboard();
       }
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not approve cash-in request.");
     } finally {
-      setSettlementBusy(null);
+      setBusy(false);
     }
   };
 
   const resolveCashOut = async (requestId: number, decision: "paid" | "rejected") => {
-    setSettlementBusy(`cash-out:${requestId}`);
+    setCashOutNotesBusy(`${decision}:${requestId}`);
     try {
       const { error } = await supabase.rpc("resolve_cash_out", {
         request_id: requestId,
         decision,
         note: cashOutNotes[requestId]?.trim() || null,
       });
-      if (error) {
-        setStatus(error.message);
-      } else {
+      if (error) setStatus(error.message);
+      else {
         setStatus(decision === "paid" ? "Cash-out marked paid." : "Cash-out request rejected.");
-        await loadSettlementQueue();
+        await loadDashboard();
       }
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not resolve cash-out request.");
     } finally {
-      setSettlementBusy(null);
+      setCashOutNotesBusy(null);
     }
   };
 
-  const uploadMp3 = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!file) return;
-    const path = `${category}/${Date.now()}_${file.name.replace(/\s+/g, "_")}`;
-    const up = await supabase.storage.from("audio-assets").upload(path, file, { contentType: "audio/mpeg" });
-    if (up.error) {
-      setStatus(up.error.message);
+  const saveReserveLimit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const limit = Number(reserveLimit);
+    if (!Number.isFinite(limit) || limit < 0) {
+      setStatus("Reserve limit must be a non-negative amount.");
       return;
     }
-    const { data: pub } = supabase.storage.from("audio-assets").getPublicUrl(path);
-    const { data: auth } = await supabase.auth.getUser();
-    const ins = await supabase.from("audio_assets").insert({
-      slot_key: slotKey.trim() || null,
-      title: title.trim(),
-      category,
-      file_url: pub.publicUrl,
-      uploaded_by: auth.user?.id,
-    });
-    setStatus(ins.error ? ins.error.message : "Na-upload na ang MP3 at naka-sync sa app.");
-    setTitle("");
-    setSlotKey("");
-    setFile(null);
+    const { error } = await supabase.rpc("admin_set_reserve_limit", { p_limit: limit });
+    setStatus(error?.message ?? "Treasury reserve limit updated.");
+    if (!error) await loadDashboard();
   };
 
-  const publishUpdate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const ins = await supabase.from("app_updates").upsert({
-      version_code: updVersion.trim(),
-      title: updTitle.trim(),
-      summary: updSummary.trim(),
+  const uploadAudio = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!file) {
+      setStatus("Choose an MP3 file to upload.");
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024 || (!file.name.toLowerCase().endsWith(".mp3") && file.type !== "audio/mpeg")) {
+      setStatus("Upload an MP3 audio file no larger than 25 MB.");
+      return;
+    }
+    setBusy(true);
+    const path = `${category}/${crypto.randomUUID()}_${file.name.replace(/[^A-Za-z0-9._-]/g, "_")}`;
+    try {
+      const upload = await supabase.storage.from("audio-assets").upload(path, file, { contentType: "audio/mpeg" });
+      if (upload.error) {
+        setStatus(upload.error.message);
+        return;
+      }
+      const { data: publicUrl } = supabase.storage.from("audio-assets").getPublicUrl(path);
+      const insert = await supabase.rpc("admin_register_audio_asset", {
+        p_slot_key: slotKey.trim() || null,
+        p_title: title.trim(),
+        p_category: category,
+        p_file_url: publicUrl.publicUrl,
+      });
+      if (insert.error) {
+        setStatus(`Audio file uploaded, but track registration failed: ${insert.error.message}`);
+        return;
+      }
+      setStatus("Audio track uploaded and added to the active playlist.");
+      setTitle("");
+      setSlotKey("");
+      setFile(null);
+      await loadDashboard();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const publishUpdate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const { error } = await supabase.from("app_updates").upsert({
+      version_code: updateVersion.trim(),
+      title: updateTitle.trim(),
+      summary: updateSummary.trim(),
       is_mandatory: false,
     });
-    setStatus(ins.error ? ins.error.message : "Na-publish ang persistent system update notification.");
+    setStatus(error?.message ?? "System update notification published.");
+    if (!error) {
+      setUpdateTitle("");
+      setUpdateSummary("");
+    }
+  };
+
+  const saveAudioSettings = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const { error } = await supabase.rpc("admin_set_audio_settings", {
+      p_default_volume: defaultVolume,
+      p_global_mute: globalMute,
+    });
+    setStatus(error?.message ?? "Default audio volume and availability saved.");
+    if (!error) {
+      await audioEngine.loadFromSupabase();
+      audioEngine.setVolume(defaultVolume);
+    }
+  };
+
+  const updateTrack = async (asset: AudioAsset, changes: Partial<Pick<AudioAsset, "is_active" | "sort_order">>) => {
+    const updated = { ...asset, ...changes };
+    const { error } = await supabase.rpc("admin_update_audio_asset", {
+      p_asset_id: String(updated.id),
+      p_is_active: updated.is_active,
+      p_sort_order: updated.sort_order,
+    });
+    if (error) setStatus(error.message);
+    else {
+      setStatus(`Updated audio track: ${updated.title}.`);
+      await loadDashboard();
+      await audioEngine.loadFromSupabase();
+    }
+  };
+
+  const moveTrack = async (asset: AudioAsset, direction: -1 | 1) => {
+    const playlist = assets.filter((track) => track.category === "playlist").sort((left, right) => left.sort_order - right.sort_order);
+    const index = playlist.findIndex((track) => track.id === asset.id);
+    const neighbor = playlist[index + direction];
+    if (!neighbor) return;
+    const [first, second] = await Promise.all([
+      supabase.rpc("admin_update_audio_asset", {
+        p_asset_id: String(asset.id),
+        p_is_active: asset.is_active,
+        p_sort_order: neighbor.sort_order,
+      }),
+      supabase.rpc("admin_update_audio_asset", {
+        p_asset_id: String(neighbor.id),
+        p_is_active: neighbor.is_active,
+        p_sort_order: asset.sort_order,
+      }),
+    ]);
+    const error = first.error ?? second.error;
+    if (error) setStatus(error.message);
+    else {
+      setStatus("Playlist order updated.");
+      await loadDashboard();
+      await audioEngine.loadFromSupabase();
+    }
+  };
+
+  const reviewCampaign = async (campaign: Campaign, decision: Campaign["status"]) => {
+    const { error } = await supabase.rpc("admin_review_ad_campaign", {
+      p_campaign_id: campaign.id,
+      p_decision: decision,
+    });
+    setStatus(error?.message ?? `Campaign ${decision}.`);
+    if (!error) await loadDashboard();
+  };
+
+  const saveCampaignSchedule = async (campaign: Campaign) => {
+    const draft = scheduleDrafts[campaign.id] ?? {
+      starts: localDateTime(campaign.starts_at),
+      ends: localDateTime(campaign.ends_at),
+      cap: String(campaign.impression_cap ?? 0),
+    };
+    if (!draft.starts || !draft.ends || Number(draft.cap) < 0) {
+      setStatus("Set a valid campaign start, end, and non-negative impression cap.");
+      return;
+    }
+    const { error } = await supabase.rpc("admin_schedule_ad_campaign", {
+      p_campaign_id: campaign.id,
+      p_starts_at: new Date(draft.starts).toISOString(),
+      p_ends_at: new Date(draft.ends).toISOString(),
+      p_impression_cap: Number(draft.cap),
+    });
+    setStatus(error?.message ?? "Campaign schedule and cap saved.");
+    if (!error) await loadDashboard();
   };
 
   const resolveError = async (id: string) => {
-    await supabase.from("system_errors").update({ is_resolved: true }).eq("id", id);
-    await loadErrors();
+    const { error } = await supabase.from("system_errors").update({ is_resolved: true }).eq("id", id);
+    if (error) setStatus(error.message);
+    else await loadDashboard();
   };
+
+  const playlistAssets = assets
+    .filter((asset) => asset.category === "playlist")
+    .sort((left, right) => left.sort_order - right.sort_order);
+
+  if (!authChecked) return <p className="text-sm text-slate-400">Verifying super admin access…</p>;
+  if (!authorized) return <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-4 text-sm text-rose-200">Super Admin access required.</p>;
 
   return (
     <div className="space-y-4 text-xs">
-      <form onSubmit={uploadMp3} className="rounded-2xl bg-slate-900 border border-amber-500/30 p-4 space-y-2">
-        <h2 className="font-bold text-amber-300">Audio & Playlist MP3 Upload</h2>
-        <select value={category} onChange={(e) => setCategory(e.target.value as any)} className="w-full rounded-xl bg-slate-800 p-2.5">
-          <option value="playlist">Admin Playlist Track</option>
-          <option value="bgm">Game BGM</option>
-          <option value="sfx">Game SFX</option>
-          <option value="notification">Notification Sound</option>
-        </select>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="Track / Sound Title" className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <input value={slotKey} onChange={(e) => setSlotKey(e.target.value)} placeholder="Optional slot_key (e.g. bgm_farm_day, sfx_plant_harvest)" className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <input type="file" accept="audio/mpeg,audio/mp3" onChange={(e) => setFile(e.target.files?.[0] || null)} className="w-full text-slate-300" />
-        <button type="submit" className="w-full rounded-xl bg-amber-500 text-slate-950 font-bold py-2.5">Upload MP3</button>
-      </form>
-
-      <form onSubmit={publishUpdate} className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2">
-        <h2 className="font-bold text-amber-300">System Update Notification</h2>
-        <input value={updVersion} onChange={(e) => setUpdVersion(e.target.value)} placeholder="Version (e.g. v1.0.2)" className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <input value={updTitle} onChange={(e) => setUpdTitle(e.target.value)} required placeholder="Update Title" className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <input value={updSummary} onChange={(e) => setUpdSummary(e.target.value)} required placeholder="Short announcement" className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <button type="submit" className="w-full rounded-xl bg-emerald-500 text-slate-950 font-bold py-2.5">Broadcast Update</button>
-      </form>
-
-      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2">
-        <h2 className="font-bold text-amber-300">Error & Health Logs</h2>
-        {errors.map((err) => (
-          <div key={err.id} className="flex items-center justify-between gap-2 bg-slate-950/70 p-2.5 rounded-xl">
-            <div>
-              <span className="uppercase font-bold text-rose-400">[{err.severity}]</span> {err.module}: {err.message}
+      <section className="rounded-2xl border border-amber-500/30 bg-slate-900 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-bold text-amber-300">Super Admin Dashboard</p>
+            <p className="mt-1 text-[10px] text-slate-400">👥 Live session counts · Active means signed in within the last 15 minutes</p>
+          </div>
+          <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200">🔒 {SUPER_ADMIN_EMAIL}</span>
+        </div>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {[
+            ["Total Users", summary.total_users, "text-amber-300"],
+            ["Active Users", summary.active_users, "text-emerald-300"],
+            ["Offline Users", summary.offline_users, "text-slate-300"],
+          ].map(([label, count, color]) => (
+            <div key={String(label)} className="rounded-xl bg-slate-950/70 p-3">
+              <p className="text-[10px] text-slate-400">{label}</p>
+              <p className={`mt-1 text-xl font-extrabold ${color}`}>{Number(count).toLocaleString()}</p>
             </div>
-            {!err.is_resolved && (
-              <button type="button" onClick={() => resolveError(err.id)} className="px-2 py-1 rounded bg-slate-800 text-emerald-300">
-                Resolve
-              </button>
-            )}
+          ))}
+        </div>
+      </section>
+
+      <section className={cardClass}>
+        <div>
+          <h2 className="font-bold text-amber-300">Treasury & Settlement</h2>
+          <p className="mt-1 text-[10px] text-slate-400">Float / reserve · Cash-In approval · Cash-Out verification</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-xl bg-slate-950/70 p-3"><p className="text-slate-400">Treasury float</p><p className="mt-1 font-bold text-emerald-300">₱{Number(summary.treasury_php).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</p></div>
+          <div className="rounded-xl bg-slate-950/70 p-3"><p className="text-slate-400">Reserve limit</p><p className="mt-1 font-bold text-amber-200">₱{Number(summary.reserve_limit_php).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</p></div>
+        </div>
+        <form onSubmit={saveReserveLimit} className="flex gap-2">
+          <input type="number" min="0" step="0.01" value={reserveLimit} onChange={(event) => setReserveLimit(event.target.value)} aria-label="Treasury reserve limit in Philippine pesos" className={`${inputClass} min-w-0 flex-1`} />
+          <button type="submit" className="rounded-xl bg-amber-500 px-3 font-bold text-slate-950">Set Reserve</button>
+        </form>
+        <div className="space-y-2 border-t border-slate-800 pt-3">
+          <h3 className="font-semibold text-slate-200">Cash-In approval queue · {cashInRequests.length}</h3>
+          {cashInRequests.length ? cashInRequests.map((request) => (
+            <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-950/70 p-3">
+              <div><p>₱{Number(request.amount).toFixed(2)} via {request.payment_rail}</p><p className="text-slate-400">Ref: {request.reference_number || "—"}</p></div>
+              <button type="button" disabled={busy} onClick={() => void approveCashIn(request.id)} className="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-50">Approve</button>
+            </div>
+          )) : <p className="text-slate-400">No pending cash-ins.</p>}
+        </div>
+        <div className="space-y-2 border-t border-slate-800 pt-3">
+          <h3 className="font-semibold text-slate-200">Cash-Out queue · {cashOutRequests.length}</h3>
+          <p className="text-[10px] text-slate-400">{CASH_OUT_FEE_PCT}% service fee · ₱{MIN_CASH_OUT_PHP} minimum · {DAILY_PAYOUT_CAP_PCT}% of eligible balance per UTC day. Limits remain enforced by the settlement RPC.</p>
+          {cashOutRequests.length ? cashOutRequests.map((request) => (
+            <div key={request.id} className="space-y-2 rounded-xl bg-slate-950/70 p-3">
+              <p>₱{Number(request.amount_php).toFixed(2)} via {request.payment_rail} · Net ₱{Number(request.net_php).toFixed(2)} (fee ₱{Number(request.fee_php).toFixed(2)})</p>
+              <p className="text-slate-400">Payout destination: {request.payout_destination}</p>
+              <input value={cashOutNotes[request.id] ?? ""} onChange={(event) => setCashOutNotes((notes) => ({ ...notes, [request.id]: event.target.value }))} placeholder="Optional payout reference / note" className={inputClass} aria-label={`Optional note for cash-out ${request.id}`} />
+              <div className="flex gap-2">
+                <button type="button" disabled={cashOutNotesBusy !== null} onClick={() => void resolveCashOut(request.id, "paid")} className="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-50">{cashOutNotesBusy === `paid:${request.id}` ? "Saving…" : "Mark Paid"}</button>
+                <button type="button" disabled={cashOutNotesBusy !== null} onClick={() => void resolveCashOut(request.id, "rejected")} className="rounded-lg bg-rose-500 px-3 py-1.5 font-bold text-white disabled:opacity-50">Reject</button>
+              </div>
+            </div>
+          )) : <p className="text-slate-400">No pending cash-outs.</p>}
+        </div>
+      </section>
+
+      <section className={cardClass}>
+        <h2 className="font-bold text-amber-300">Sound Manager</h2>
+        <form onSubmit={uploadAudio} className="space-y-2 rounded-xl bg-slate-950/70 p-3">
+          <h3 className="font-semibold text-slate-200">Upload MP3 to Supabase Storage</h3>
+          <select value={category} onChange={(event) => setCategory(event.target.value as AudioAsset["category"])} className={inputClass}>
+            <option value="playlist">Playlist track</option><option value="bgm">Game BGM</option><option value="sfx">Game SFX</option><option value="notification">Notification</option>
+          </select>
+          <input value={title} onChange={(event) => setTitle(event.target.value)} required placeholder="Track title" className={inputClass} />
+          <input value={slotKey} onChange={(event) => setSlotKey(event.target.value)} placeholder="Optional slot key, e.g. bgm_farm_day" className={inputClass} />
+          <input type="file" accept=".mp3,audio/mpeg" onChange={(event) => setFile(event.target.files?.[0] ?? null)} className="w-full text-slate-300" />
+          <button type="submit" disabled={busy || !file} className="w-full rounded-xl bg-amber-500 py-2.5 font-bold text-slate-950 disabled:opacity-50">Upload Track</button>
+        </form>
+        <form onSubmit={saveAudioSettings} className="space-y-2 rounded-xl bg-slate-950/70 p-3">
+          <label className="block font-semibold text-slate-200">Default volume · {Math.round(defaultVolume * 100)}%
+            <input type="range" min="0" max="1" step="0.05" value={defaultVolume} onChange={(event) => setDefaultVolume(Number(event.target.value))} className="mt-2 w-full accent-amber-400" />
+          </label>
+          <label className="flex items-center gap-2 text-slate-300"><input type="checkbox" checked={globalMute} onChange={(event) => setGlobalMute(event.target.checked)} /> Sound availability (global mute)</label>
+          <button type="submit" className="w-full rounded-xl bg-slate-700 py-2 font-semibold">Save Sound Settings</button>
+        </form>
+        <div className="space-y-2">
+          <h3 className="font-semibold text-slate-200">Playlist & tracks</h3>
+          {assets.map((asset) => (
+            <div key={asset.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-950/70 p-3">
+              <div className="min-w-0"><p className="truncate font-semibold">{asset.title}</p><p className="text-[10px] text-slate-400">{asset.category} · order {asset.sort_order} · {asset.is_active ? "available" : "unavailable"}</p></div>
+              <div className="flex gap-1">
+                {asset.category === "playlist" && <>
+                  <button type="button" disabled={playlistAssets[0]?.id === asset.id} onClick={() => void moveTrack(asset, -1)} className="rounded bg-slate-800 px-2 py-1 disabled:opacity-40" aria-label={`Move ${asset.title} earlier`}>↑</button>
+                  <button type="button" disabled={playlistAssets[playlistAssets.length - 1]?.id === asset.id} onClick={() => void moveTrack(asset, 1)} className="rounded bg-slate-800 px-2 py-1 disabled:opacity-40" aria-label={`Move ${asset.title} later`}>↓</button>
+                </>}
+                <button type="button" onClick={() => void updateTrack(asset, { is_active: !asset.is_active })} className="rounded bg-slate-800 px-2 py-1 text-amber-200">{asset.is_active ? "Disable" : "Enable"}</button>
+              </div>
+            </div>
+          ))}
+          {!assets.length && <p className="text-slate-400">No uploaded audio tracks.</p>}
+        </div>
+      </section>
+
+      <form onSubmit={publishUpdate} className={cardClass}>
+        <h2 className="font-bold text-amber-300">System Update Notification</h2>
+        <input value={updateVersion} onChange={(event) => setUpdateVersion(event.target.value)} required placeholder="Version, e.g. v1.0.2" className={inputClass} />
+        <input value={updateTitle} onChange={(event) => setUpdateTitle(event.target.value)} required placeholder="Update title" className={inputClass} />
+        <input value={updateSummary} onChange={(event) => setUpdateSummary(event.target.value)} required placeholder="Short announcement" className={inputClass} />
+        <button type="submit" className="w-full rounded-xl bg-emerald-500 py-2.5 font-bold text-slate-950">Broadcast Update</button>
+      </form>
+
+      <section className={cardClass}>
+        <h2 className="font-bold text-amber-300">Ads & Promotions Workflow</h2>
+        <p className="text-[10px] text-slate-400">Review submissions, pause active campaigns, and set a schedule plus impression cap. Metrics update through the campaign event RPC.</p>
+        {campaigns.map((campaign) => {
+          const draft = scheduleDrafts[campaign.id] ?? {
+            starts: localDateTime(campaign.starts_at),
+            ends: localDateTime(campaign.ends_at),
+            cap: String(campaign.impression_cap ?? 0),
+          };
+          return (
+            <article key={campaign.id} className="space-y-2 rounded-xl bg-slate-950/70 p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div><h3 className="font-semibold text-slate-100">{campaign.title}</h3><p className="text-[10px] uppercase text-amber-200">{campaign.status}</p></div>
+                {campaign.creative_url && <a href={campaign.creative_url} target="_blank" rel="noreferrer" className="text-sky-300 underline">Creative</a>}
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <p className="rounded bg-slate-900 p-2"><strong className="block">{campaign.impressions}</strong><span className="text-[9px] text-slate-400">Impressions</span></p>
+                <p className="rounded bg-slate-900 p-2"><strong className="block">{campaign.clicks}</strong><span className="text-[9px] text-slate-400">Clicks</span></p>
+                <p className="rounded bg-slate-900 p-2"><strong className="block">{campaign.reports}</strong><span className="text-[9px] text-slate-400">Reports</span></p>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <label className="text-[10px] text-slate-400">Starts<input type="datetime-local" value={draft.starts} onChange={(event) => setScheduleDrafts((value) => ({ ...value, [campaign.id]: { ...draft, starts: event.target.value } }))} className={`${inputClass} mt-1`} /></label>
+                <label className="text-[10px] text-slate-400">Ends<input type="datetime-local" value={draft.ends} onChange={(event) => setScheduleDrafts((value) => ({ ...value, [campaign.id]: { ...draft, ends: event.target.value } }))} className={`${inputClass} mt-1`} /></label>
+                <label className="text-[10px] text-slate-400">Impression cap<input type="number" min="0" value={draft.cap} onChange={(event) => setScheduleDrafts((value) => ({ ...value, [campaign.id]: { ...draft, cap: event.target.value } }))} className={`${inputClass} mt-1`} /></label>
+              </div>
+              <button type="button" onClick={() => void saveCampaignSchedule(campaign)} className="rounded-lg bg-slate-700 px-3 py-1.5 font-semibold">Save Schedule & Cap</button>
+              <div className="flex flex-wrap gap-2 border-t border-slate-800 pt-2">
+                {campaign.status === "pending" && <>
+                  <button type="button" onClick={() => void reviewCampaign(campaign, "approved")} className="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Approve</button>
+                  <button type="button" onClick={() => void reviewCampaign(campaign, "rejected")} className="rounded-lg bg-rose-500 px-3 py-1.5 font-bold text-white">Reject</button>
+                </>}
+                {campaign.status === "approved" && <button type="button" onClick={() => void reviewCampaign(campaign, "paused")} className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950">Pause</button>}
+                {(campaign.status === "paused" || campaign.status === "rejected") && <button type="button" onClick={() => void reviewCampaign(campaign, "approved")} className="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950">Approve / Resume</button>}
+              </div>
+            </article>
+          );
+        })}
+        {!campaigns.length && <p className="text-slate-400">No campaign submissions yet.</p>}
+      </section>
+
+      <section className={cardClass}>
+        <h2 className="font-bold text-amber-300">Audit Log</h2>
+        {auditEntries.map((entry) => (
+          <div key={entry.id} className="rounded-xl bg-slate-950/70 p-2.5">
+            <p className="font-semibold text-slate-200">{entry.action} · {entry.entity_table}{entry.entity_id ? ` #${entry.entity_id}` : ""}</p>
+            <p className="text-[10px] text-slate-400">{entry.old_status ?? "—"} → {entry.new_status ?? "—"} · {new Date(entry.created_at).toLocaleString()}</p>
           </div>
         ))}
-      </div>
+        {!auditEntries.length && <p className="text-slate-400">No audit entries.</p>}
+      </section>
 
-      {isSettlementAdmin && (
-        <section className="rounded-2xl bg-slate-900 border border-amber-500/30 p-4 space-y-3">
-          <h2 className="font-bold text-amber-300">Settlement Queue</h2>
-          {queueError && <p role="alert" className="text-rose-300">{queueError}</p>}
-
-          <div className="space-y-2">
-            <h3 className="font-semibold text-slate-200">Pending Cash-Ins</h3>
-            {cashInRequests.length ? cashInRequests.map((request) => (
-              <div key={request.id} className="rounded-xl bg-slate-950/70 p-3 space-y-2">
-                <p>₱{Number(request.amount).toFixed(2)} via {request.payment_rail}</p>
-                <p className="text-slate-400">Reference: {request.reference_number || "—"}</p>
-                <button
-                  type="button"
-                  disabled={settlementBusy !== null}
-                  onClick={() => void approveCashIn(request.id)}
-                  className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
-                >
-                  {settlementBusy === `cash-in:${request.id}` ? "Approving..." : "Approve"}
-                </button>
-              </div>
-            )) : <p className="text-slate-400">No pending cash-ins.</p>}
+      <section className={cardClass}>
+        <h2 className="font-bold text-amber-300">Error & Health Logs</h2>
+        {errors.map((error) => (
+          <div key={error.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/70 p-2.5">
+            <p><span className="font-bold uppercase text-rose-400">[{error.severity}]</span> {error.module}: {error.message}</p>
+            {!error.is_resolved && <button type="button" onClick={() => void resolveError(error.id)} className="rounded bg-slate-800 px-2 py-1 text-emerald-300">Resolve</button>}
           </div>
-
-          <div className="space-y-2 border-t border-slate-800 pt-3">
-            <h3 className="font-semibold text-slate-200">Pending Cash-Outs</h3>
-            {cashOutRequests.length ? cashOutRequests.map((request) => (
-              <div key={request.id} className="rounded-xl bg-slate-950/70 p-3 space-y-2">
-                <p>₱{Number(request.amount_php).toFixed(2)} via {request.payment_rail}</p>
-                <p className="text-slate-300">Payout destination: {request.payout_destination}</p>
-                <p className="text-slate-400">Fee: ₱{Number(request.fee_php).toFixed(2)} · Net PHP: ₱{Number(request.net_php).toFixed(2)}</p>
-                <input
-                  value={cashOutNotes[request.id] ?? ""}
-                  onChange={(event) => setCashOutNotes((notes) => ({ ...notes, [request.id]: event.target.value }))}
-                  placeholder="Optional payout reference / note"
-                  className="w-full rounded-xl bg-slate-800 p-2.5"
-                  aria-label={`Optional note for cash-out ${request.id}`}
-                />
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={settlementBusy !== null}
-                    onClick={() => void resolveCashOut(request.id, "paid")}
-                    className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
-                  >
-                    {settlementBusy === `cash-out:${request.id}` ? "Saving..." : "Mark Paid"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={settlementBusy !== null}
-                    onClick={() => void resolveCashOut(request.id, "rejected")}
-                    className="rounded-lg bg-rose-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
-                  >
-                    Reject
-                  </button>
-                </div>
-              </div>
-            )) : <p className="text-slate-400">No pending cash-outs.</p>}
-          </div>
-        </section>
-      )}
-
-      {status && <p className="text-amber-300">{status}</p>}
+        ))}
+        {!errors.length && <p className="text-slate-400">No recent error logs.</p>}
+      </section>
+      {loadError && <p role="alert" className="rounded-xl bg-rose-950/40 p-3 text-rose-200">Some dashboard data could not be loaded: {loadError}</p>}
+      {status && <p role="status" className="text-amber-300">{status}</p>}
     </div>
   );
 };
