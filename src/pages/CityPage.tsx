@@ -10,15 +10,15 @@ interface CityBuilding {
 }
 
 const recipeDetails: Record<string, { input: string; inputKeys: string[]; output: string }> = {
-  mill_rice: { input: "1 Palay", inputKeys: ["palay"], output: "2 Rice" },
-  mill_cornmeal: { input: "1 Mais", inputKeys: ["mais"], output: "2 Cornmeal" },
-  can_tomato: { input: "1 Kamatis", inputKeys: ["kamatis"], output: "2 Tomato tin" },
-  can_mango: { input: "1 Mangga", inputKeys: ["mangga"], output: "2 Preserves" },
-  kitchen_meal: { input: "1 Rice + 1 Eggs", inputKeys: ["rice", "eggs"], output: "2 Meals" },
-  coop_eggs: { input: "1 Manok", inputKeys: ["manok"], output: "2 Eggs" },
-  barn_milk: { input: "1 Baka", inputKeys: ["baka"], output: "2 Milk" },
-  cold_milk: { input: "1 Milk", inputKeys: ["milk"], output: "2 Chilled milk" },
-  cold_tomato: { input: "1 Tomato tin", inputKeys: ["tomato_tin"], output: "2 Chilled tins" },
+  mill_rice: { input: "Palay", inputKeys: ["palay"], output: "Rice" },
+  mill_cornmeal: { input: "Mais", inputKeys: ["mais"], output: "Cornmeal" },
+  can_tomato: { input: "Kamatis", inputKeys: ["kamatis"], output: "Tomato tin" },
+  can_mango: { input: "Mangga", inputKeys: ["mangga"], output: "Preserves" },
+  kitchen_meal: { input: "Rice + Eggs", inputKeys: ["rice", "eggs"], output: "Meals" },
+  coop_eggs: { input: "Manok", inputKeys: ["manok"], output: "Eggs" },
+  barn_milk: { input: "Baka", inputKeys: ["baka"], output: "Milk" },
+  cold_milk: { input: "Milk", inputKeys: ["milk"], output: "Chilled milk" },
+  cold_tomato: { input: "Tomato tin", inputKeys: ["tomato_tin"], output: "Chilled tins" },
 };
 
 export const CityPage: React.FC = () => {
@@ -101,20 +101,35 @@ export const CityPage: React.FC = () => {
     }
   };
 
+  const upgrade = async (buildingKey: string) => {
+    setBusy(buildingKey);
+    setMessage(null);
+    try {
+      const { data, error } = await supabase.rpc("upgrade_city_building", { p_building_key: buildingKey });
+      if (error) throw error;
+      setBuildingState((current) => ({ ...current, [buildingKey]: data.building }));
+      setMessage(`${buildingKey.replace("_", " ")} upgraded to level ${data.building.level} for ${data.cost} soft points.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not upgrade this building.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const activeBuilding = buildings.find((building) => building.key === activeBuildingKey) ?? buildings[0];
   const activeState = buildingState[activeBuilding.key] ?? activeBuilding;
   const activeEfficiency = buildingEfficiency(activeState.durability);
   const activeBusy = busy === activeBuilding.key || (busy?.startsWith(`${activeBuilding.key}:`) ?? false);
   const activeRecipe = selectedRecipes[activeBuilding.key] ?? activeBuilding.recipes[0].key;
   const activeDetails = recipeDetails[activeRecipe];
-  const activeMissingInputs = activeDetails?.inputKeys.filter((inputKey) => (inventory[inputKey] ?? 0) < 1) ?? [];
+  const activeMissingInputs = activeDetails?.inputKeys.filter((inputKey) => (inventory[inputKey] ?? 0) < activeState.level) ?? [];
   const canProcess = inventoryLoaded && activeMissingInputs.length === 0;
 
   return (
     <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
       <div>
         <h2 className="font-bold text-amber-300">Harvest City</h2>
-        <p className="mt-1 text-xs text-slate-400">Choose a district to process farm goods. Repair buildings with soft points; production is reduced below 50% durability.</p>
+        <p className="mt-1 text-xs text-slate-400">Choose a district to process farm goods. Levels increase output and matching input use; repair and upgrade costs scale with level.</p>
       </div>
       <div className="relative overflow-hidden rounded-2xl border border-sky-300/20 bg-gradient-to-b from-sky-700 via-cyan-800 to-emerald-950 p-3 sm:p-4">
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-emerald-800/60" />
@@ -150,7 +165,7 @@ export const CityPage: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold">{activeBuilding.icon} {activeBuilding.name}</h3>
-            <p className="text-[10px] text-slate-400">District level {activeState.level} · {activeEfficiency}% efficiency</p>
+            <p className="text-[10px] text-slate-400">District level {activeState.level} · {activeEfficiency}% efficiency · output {activeState.durability < 50 ? activeState.level : activeState.level * 2}</p>
           </div>
           <span className="text-2xl">{lastProduct[activeBuilding.key] ? "✨" : "🏭"}</span>
         </div>
@@ -171,15 +186,16 @@ export const CityPage: React.FC = () => {
           >
             {activeBuilding.recipes.map((recipe) => <option key={recipe.key} value={recipe.key}>{recipe.label}</option>)}
           </select>
-          <p className="text-[10px] text-slate-400">Requires: {activeDetails.input} · Available: {activeDetails.inputKeys.map((key) => `${key} ${inventory[key] ?? 0}`).join(", ")}</p>
+          <p className="text-[10px] text-slate-400">Requires: {activeState.level} × {activeDetails.input} · Available: {activeDetails.inputKeys.map((key) => `${key} ${inventory[key] ?? 0}`).join(", ")}</p>
           {!inventoryLoaded
             ? <p className="text-[10px] text-slate-500">Checking required input…</p>
             : activeMissingInputs.length > 0
               ? <p className="text-[10px] text-rose-300">Missing required input: {activeMissingInputs.join(", ")}</p>
               : <p className="text-[10px] text-emerald-300">Required inputs available.</p>}
-          <div className="flex gap-2">
-            <button type="button" disabled={activeBusy || !canProcess || activeState.durability <= 0} onClick={() => performRecipe(activeBuilding.key, activeRecipe)} className="flex-1 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-40">{activeBusy ? "Working..." : "Process"}</button>
-            <button type="button" disabled={activeBusy || activeState.durability >= 100} onClick={() => repair(activeBuilding.key)} className="rounded-lg bg-sky-500/20 px-3 py-2 text-xs font-bold text-sky-200 disabled:opacity-40">Repair ({activeBuilding.repairCost} SP)</button>
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" disabled={activeBusy || !canProcess || activeState.durability <= 0} onClick={() => performRecipe(activeBuilding.key, activeRecipe)} className="rounded-lg bg-amber-400 px-2 py-2 text-xs font-bold text-slate-950 disabled:opacity-40">{activeBusy ? "Working..." : "Process"}</button>
+            <button type="button" disabled={activeBusy || activeState.durability >= 100} onClick={() => repair(activeBuilding.key)} className="rounded-lg bg-sky-500/20 px-2 py-2 text-[10px] font-bold text-sky-200 disabled:opacity-40">Repair ({activeBuilding.repairCost * activeState.level} SP)</button>
+            <button type="button" disabled={activeBusy} onClick={() => upgrade(activeBuilding.key)} className="rounded-lg bg-violet-500/20 px-2 py-2 text-[10px] font-bold text-violet-200 disabled:opacity-40">Upgrade ({10 * activeState.level * activeState.level} SP)</button>
           </div>
         </div>
       </article>

@@ -9,8 +9,6 @@ export interface CurrentUserProfile {
 }
 
 export const SUPER_ADMIN_EMAIL = "hatidkologistics@gmail.com";
-export const QA_TIMER_EMAIL = "monskiealala@gmail.com";
-
 export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null> {
   const {
     data: { user },

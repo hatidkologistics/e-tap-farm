@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { CASH_OUT_FEE_PCT, DAILY_PAYOUT_CAP_PCT, DAILY_PAYOUT_CAP_WINDOW, economyFraming, MIN_CASH_OUT_PHP } from "../config/economy";
 import { computeCashOutFee } from "../lib/riskEngine";
-import { QA_TIMER_EMAIL } from "../lib/adminGuard";
 
 interface PaymentRailConfig {
   rail: string;
@@ -28,10 +27,10 @@ export const WalletPage: React.FC = () => {
   const [eligibleBalance, setEligibleBalance] = useState(0);
   const [dailyCapUsed, setDailyCapUsed] = useState(0);
   const [capacityLoaded, setCapacityLoaded] = useState(false);
+  const [online, setOnline] = useState(navigator.onLine);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [zoomedQr, setZoomedQr] = useState<string | null>(null);
-  const [qaAccount, setQaAccount] = useState(false);
 
   const dailyCap = Number((eligibleBalance * DAILY_PAYOUT_CAP_PCT / 100).toFixed(2));
   const remainingDailyCap = Math.max(0, Number((dailyCap - dailyCapUsed).toFixed(2)));
@@ -48,6 +47,17 @@ export const WalletPage: React.FC = () => {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [zoomedQr]);
+
+  useEffect(() => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   const loadCashOutCapacity = async () => {
     setCapacityLoaded(false);
@@ -112,10 +122,6 @@ export const WalletPage: React.FC = () => {
 
     void loadPaymentRails();
     void loadCashOutCapacity();
-    supabase.auth.getUser().then(({ data }) => {
-      const isQaAccount = data.user?.email?.toLowerCase() === QA_TIMER_EMAIL;
-      setQaAccount(isQaAccount);
-    });
   }, []);
 
   const submitCashIn = async (e: React.FormEvent) => {
@@ -150,6 +156,10 @@ export const WalletPage: React.FC = () => {
 
   const submitCashOut = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!online) {
+      setMsg("Cash-out requests require an active internet connection.");
+      return;
+    }
     if (!capacityLoaded || cashOutAmount > remainingDailyCap) {
       setMsg("Cash-out amount exceeds the remaining UTC daily cap.");
       return;
@@ -246,11 +256,7 @@ export const WalletPage: React.FC = () => {
         ) : <p className="rounded-xl bg-slate-950/60 p-3 text-center text-[10px] text-slate-400">Select GCash or Maya and a valid amount to reveal that payment QR and reference instructions.</p>}
         <button type="submit" disabled={busy || !selectedPaymentRail || !validCashInAmount} className="w-full rounded-xl bg-emerald-500 py-2.5 font-bold text-slate-950 disabled:opacity-50">Submit Cash-In Proof</button>
       </form>
-      {qaAccount ? (
-        <p className="rounded-xl border border-fuchsia-400/30 bg-fuchsia-500/10 p-3 text-xs text-fuchsia-200">
-          QA / TEST account: real cash-out is disabled. QA activity is never payout-eligible.
-        </p>
-      ) : <form onSubmit={submitCashOut} className="space-y-2 border-t border-slate-800 pt-3 text-xs">
+      <form onSubmit={submitCashOut} className="space-y-2 border-t border-slate-800 pt-3 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-Out Request</h3>
         <input
           type="number"
@@ -287,10 +293,10 @@ export const WalletPage: React.FC = () => {
           placeholder="GCash / Maya payout number"
           className="w-full rounded-xl bg-slate-800 p-2.5"
         />
-        <button type="submit" disabled={busy || !capacityLoaded || cashOutAmount < MIN_CASH_OUT_PHP || cashOutAmount > eligibleBalance || cashOutAmount > remainingDailyCap} className="w-full rounded-xl bg-amber-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">
+        <button type="submit" disabled={!online || busy || !capacityLoaded || cashOutAmount < MIN_CASH_OUT_PHP || cashOutAmount > eligibleBalance || cashOutAmount > remainingDailyCap} className="w-full rounded-xl bg-amber-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">
           Request Eligible Cash-Out
         </button>
-      </form>}
+      </form>
       {msg && <p role="status" className="text-xs text-amber-300">{msg}</p>}
       {zoomedQr && (
         <div

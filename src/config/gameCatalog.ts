@@ -59,13 +59,13 @@ export const crops: CropDefinition[] = [
 ];
 
 export const livestock: LivestockDefinition[] = [
-  { key: "manok", name: "Manok", icon: "🐔", penType: "coop", feedEveryHours: 8, growthHours: 12, yield: 4, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
-  { key: "pato", name: "Pato", icon: "🦆", penType: "coop", feedEveryHours: 8, growthHours: 14, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
-  { key: "kambing", name: "Kambing", icon: "🐐", penType: "barn", feedEveryHours: 10, growthHours: 18, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
-  { key: "baboy", name: "Baboy", icon: "🐖", penType: "barn", feedEveryHours: 10, growthHours: 20, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
-  { key: "baka", name: "Baka", icon: "🐄", penType: "barn", feedEveryHours: 12, growthHours: 24, yield: 2, lifespanDays: CYCLE_DAYS, shopPrice: 3 },
-  { key: "kalabaw", name: "Kalabaw", icon: "🐃", penType: "specialty", feedEveryHours: 12, growthHours: 26, yield: 2, lifespanDays: CYCLE_DAYS, shopPrice: 3 },
-  { key: "pugo", name: "Pugo", icon: "🐦", penType: "specialty", feedEveryHours: 6, growthHours: 8, yield: 5, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "manok", name: "Manok", icon: "🐔", penType: "coop", feedEveryHours: 8, growthHours: 12, yield: 1, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "pato", name: "Pato", icon: "🦆", penType: "coop", feedEveryHours: 8, growthHours: 14, yield: 1, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "kambing", name: "Kambing", icon: "🐐", penType: "barn", feedEveryHours: 10, growthHours: 18, yield: 1, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
+  { key: "baboy", name: "Baboy", icon: "🐖", penType: "barn", feedEveryHours: 10, growthHours: 20, yield: 1, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
+  { key: "baka", name: "Baka", icon: "🐄", penType: "barn", feedEveryHours: 12, growthHours: 24, yield: 1, lifespanDays: CYCLE_DAYS, shopPrice: 3 },
+  { key: "kalabaw", name: "Kalabaw", icon: "🐃", penType: "specialty", feedEveryHours: 12, growthHours: 26, yield: 1, lifespanDays: CYCLE_DAYS, shopPrice: 3 },
+  { key: "pugo", name: "Pugo", icon: "🐦", penType: "specialty", feedEveryHours: 6, growthHours: 8, yield: 1, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
 ];
 
 export const buildings: BuildingDefinition[] = [
