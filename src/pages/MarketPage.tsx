@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { crops, livestock, marketGoods } from "../config/gameCatalog";
+import { loadWallet } from "../lib/wallet";
 
 type SubTab = "shop" | "sell" | "mayor";
 interface InventoryRow { item_key: string; inventory_type: "seed" | "produce"; quantity: number }
@@ -38,15 +39,15 @@ export const MarketPage: React.FC = () => {
       setMessage(authError?.message ?? "Sign in to use the market.");
       return;
     }
-    const [{ data: wallet, error: walletError }, { data: rows, error: inventoryError }] = await Promise.all([
-      supabase.from("wallets").select("soft_points").eq("user_id", auth.user.id).maybeSingle(),
+    const [wallet, { data: rows, error: inventoryError }] = await Promise.all([
+      loadWallet(),
       supabase.from("farm_inventory").select("item_key,inventory_type,quantity").eq("user_id", auth.user.id),
     ]);
-    if (walletError || inventoryError) {
-      setMessage(walletError?.message ?? inventoryError?.message ?? "Could not load market data.");
+    if (inventoryError) {
+      setMessage(inventoryError.message ?? "Could not load market data.");
       return;
     }
-    setSoftPoints(Number(wallet?.soft_points ?? 0));
+    setSoftPoints(wallet.soft_points);
     setInventory((rows ?? []) as InventoryRow[]);
     const produce = (rows ?? []).find((row) => row.inventory_type === "produce" && row.quantity > 0);
     if (produce) setSelectedGood(produce.item_key);

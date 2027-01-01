@@ -17,6 +17,8 @@ import { WalletPage } from "./pages/WalletPage";
 import { FriendVisitPage } from "./pages/FriendVisitPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AdminDashboard } from "./pages/AdminDashboard";
+import { loadWallet } from "./lib/wallet";
+import { MissionsPanel } from "./components/MissionsPanel";
 
 interface AppUpdate {
   version_code: string;
@@ -44,14 +46,10 @@ export default function App() {
     setAdminAccess(isSuperAdmin(prof));
     setProfile(prof ? { username: prof.username, role: prof.role } : null);
     if (prof) {
-      const { data: w } = await supabase
-        .from("wallets")
-        .select("coins,reward_credits")
-        .eq("user_id", prof.id)
-        .maybeSingle();
+      const w = await loadWallet();
       setWallet({
-        coins: Number(w?.coins || 0),
-        reward_credits: Number(w?.reward_credits || 0),
+        coins: w.coins,
+        reward_credits: w.reward_credits,
         bvs: 0,
       });
     }
@@ -153,6 +151,7 @@ export default function App() {
           onSelectTab={setTab}
         />
 
+        <MissionsPanel />
         {tab === "farm" && <FarmPage />}
         {tab === "city" && <CityPage />}
         {tab === "market" && <MarketPage />}
@@ -162,7 +161,7 @@ export default function App() {
         {tab === "settings" && <SettingsPage />}
         {tab === "admin" && adminAccess && <AdminDashboard />}
 
-        <LiveChatBox />
+        <LiveChatBox isSuperAdmin={adminAccess} />
       </div>
     </div>
   );
