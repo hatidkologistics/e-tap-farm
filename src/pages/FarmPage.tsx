@@ -48,6 +48,7 @@ export const FarmPage: React.FC = () => {
   const [starterPackClaimed, setStarterPackClaimed] = useState(true);
   const [claimingStarter, setClaimingStarter] = useState(false);
   const [offlineEligible, setOfflineEligible] = useState(false);
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [farmUserId, setFarmUserId] = useState<string | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<OfflineFarmAction[]>([]);
   const lastTap = useRef<{ slot: number; at: number } | null>(null);
@@ -93,12 +94,18 @@ export const FarmPage: React.FC = () => {
       setSlots(loaded);
       if (navigator.onLine) void flushQueueRef.current();
     });
-    const onOnline = () => { void flushQueueRef.current(); };
+    const onOnline = () => {
+      setIsOnline(true);
+      void flushQueueRef.current();
+    };
+    const onOffline = () => setIsOnline(false);
     window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => {
       active = false;
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       window.clearInterval(timer);
     };
   }, []);
@@ -233,6 +240,10 @@ export const FarmPage: React.FC = () => {
   };
 
   const claimSlotHarvest = async (slot: FarmSlot) => {
+    if (!navigator.onLine) {
+      setMessage("Harvest claims require an active connection and server validation.");
+      return;
+    }
     const timestamp = Date.now();
     if (!lastTap.current || lastTap.current.slot !== slot.slot_index || timestamp - lastTap.current.at > 600) {
       lastTap.current = { slot: slot.slot_index, at: timestamp };
@@ -305,10 +316,28 @@ export const FarmPage: React.FC = () => {
             ? (slot.slot_type === "crop" && "careIntervalHours" in item ? item.careIntervalHours : ("feedEveryHours" in item ? item.feedEveryHours : 0))
             : 0;
           const careLocked = Boolean(slot?.last_cared_at && now - new Date(slot.last_cared_at).getTime() < careHours * 3_600_000);
+          const needsCare = Boolean(slot && item && slot.care_count < 3 && !careLocked && !ready && !expired);
+          const status = !slot
+            ? "Empty Land"
+            : expired
+              ? "7-Day Expired"
+              : ready
+                ? "Ready"
+                : needsCare
+                  ? "Needs Care"
+                  : "Growing";
+          const statusStyle = status === "Ready"
+            ? "bg-emerald-500/15 text-emerald-200"
+            : status === "Needs Care" || status === "7-Day Expired"
+              ? "bg-amber-500/15 text-amber-200"
+              : status === "Empty Land"
+                ? "bg-slate-700 text-slate-300"
+                : "bg-sky-500/15 text-sky-200";
           const pending = offlineQueue.find((action) => action.slot_index === index);
           return (
             <article key={index} className="min-h-32 rounded-xl border border-slate-700 bg-slate-950/60 p-2 text-xs">
               <div className="mb-1 text-[9px] font-bold uppercase tracking-wide text-slate-500">Slot {index + 1}</div>
+              <span className={`inline-block rounded-full px-2 py-0.5 text-[9px] font-bold ${statusStyle}`}>{status}</span>
               {slot && item ? (
                 <>
                   <div className="font-bold">{item.icon} {item.name}</div>
@@ -317,11 +346,14 @@ export const FarmPage: React.FC = () => {
                   <div className="text-[10px] text-slate-500">Care interval {careHours}h</div>
                   {slot.last_cared_at && <div className="text-[10px] text-slate-500">{careLocked ? `Water / Feed in ${durationLabel(careHours * 3_600_000 - (now - new Date(slot.last_cared_at).getTime()))}` : "Water / Feed available"}</div>}
                   {expired ? (
-                    <button type="button" disabled={busySlot === index} onClick={() => renewSlot(slot)} className="mt-2 w-full rounded-lg bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 disabled:opacity-50">Renew 7-day cycle</button>
+                    <button type="button" disabled={busySlot === index} onClick={() => renewSlot(slot)} className="mt-2 w-full rounded-lg bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 disabled:opacity-50">Renew 7-Day</button>
                   ) : ready ? (
-                    <button type="button" disabled={busySlot === index} onClick={() => claimSlotHarvest(slot)} className="mt-2 w-full rounded-lg bg-emerald-500 py-1 text-[10px] font-bold text-slate-950 disabled:opacity-50">{busySlot === index ? "Claiming..." : "Double-tap harvest"}</button>
+                    <>
+                      <button type="button" disabled={busySlot === index || !isOnline} onClick={() => claimSlotHarvest(slot)} className="mt-2 w-full rounded-lg bg-emerald-500 py-1 text-[10px] font-bold text-slate-950 disabled:opacity-50">{busySlot === index ? "Claiming..." : "Claim Harvest"}</button>
+                      {!isOnline && <p className="mt-1 text-center text-[9px] text-slate-500">Online connection required</p>}
+                    </>
                   ) : (
-                    <button type="button" disabled={busySlot === index || Boolean(pending) || slot.care_count >= 3 || careLocked} onClick={() => careForSlot(slot)} className="mt-2 w-full rounded-lg bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 disabled:opacity-40">{pending ? "Queued offline" : slot.slot_type === "crop" ? "Water" : "Feed"}{careLocked ? " · waiting" : ""}</button>
+                    <button type="button" disabled={busySlot === index || Boolean(pending) || slot.care_count >= 3 || careLocked} onClick={() => careForSlot(slot)} className="mt-2 w-full rounded-lg bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 disabled:opacity-40">{pending ? "Queued offline" : "Water / Feed"}{careLocked ? " · waiting" : ""}</button>
                   )}
                 </>
               ) : (
