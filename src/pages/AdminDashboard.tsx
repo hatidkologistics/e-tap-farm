@@ -1,6 +1,24 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 
+interface CashInRequest {
+  id: number;
+  amount: number;
+  payment_rail: string;
+  reference_number: string | null;
+  created_at: string;
+}
+
+interface CashOutRequest {
+  id: number;
+  amount_php: number;
+  payment_rail: string;
+  payout_destination: string;
+  fee_php: number;
+  net_php: number;
+  created_at: string;
+}
+
 export const AdminDashboard: React.FC = () => {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<"bgm" | "playlist" | "sfx" | "notification">("playlist");
@@ -11,6 +29,12 @@ export const AdminDashboard: React.FC = () => {
   const [updSummary, setUpdSummary] = useState("");
   const [errors, setErrors] = useState<Array<{ id: string; severity: string; module: string; message: string; is_resolved: boolean }>>([]);
   const [status, setStatus] = useState<string | null>(null);
+  const [isSettlementAdmin, setIsSettlementAdmin] = useState(false);
+  const [cashInRequests, setCashInRequests] = useState<CashInRequest[]>([]);
+  const [cashOutRequests, setCashOutRequests] = useState<CashOutRequest[]>([]);
+  const [cashOutNotes, setCashOutNotes] = useState<Record<number, string>>({});
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [settlementBusy, setSettlementBusy] = useState<string | null>(null);
 
   const loadErrors = async () => {
     const { data } = await supabase
@@ -21,9 +45,87 @@ export const AdminDashboard: React.FC = () => {
     setErrors((data || []) as any);
   };
 
+  const loadSettlementQueue = async () => {
+    const [cashIns, cashOuts] = await Promise.all([
+      supabase
+        .from("cash_in_requests")
+        .select("id,amount,payment_rail,reference_number,created_at")
+        .eq("status", "pending")
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("cash_out_requests")
+        .select("id,amount_php,payment_rail,payout_destination,fee_php,net_php,created_at")
+        .eq("status", "pending")
+        .order("created_at", { ascending: true }),
+    ]);
+
+    if (cashIns.error || cashOuts.error) {
+      setQueueError(cashIns.error?.message ?? cashOuts.error?.message ?? "Could not load settlement requests.");
+      return;
+    }
+
+    setCashInRequests((cashIns.data ?? []) as CashInRequest[]);
+    setCashOutRequests((cashOuts.data ?? []) as CashOutRequest[]);
+    setQueueError(null);
+  };
+
   useEffect(() => {
     loadErrors();
   }, []);
+
+  useEffect(() => {
+    const checkSettlementAdmin = async () => {
+      const { data, error } = await supabase.auth.getUser();
+      if (error) {
+        setQueueError(error.message);
+        return;
+      }
+
+      const authorized = data.user?.email?.toLowerCase() === "hatidkologistics@gmail.com";
+      setIsSettlementAdmin(authorized);
+      if (authorized) await loadSettlementQueue();
+    };
+
+    void checkSettlementAdmin();
+  }, []);
+
+  const approveCashIn = async (requestId: number) => {
+    setSettlementBusy(`cash-in:${requestId}`);
+    try {
+      const { error } = await supabase.rpc("approve_cash_in", { request_id: requestId });
+      if (error) {
+        setStatus(error.message);
+      } else {
+        setStatus("Cash-in request approved.");
+        await loadSettlementQueue();
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not approve cash-in request.");
+    } finally {
+      setSettlementBusy(null);
+    }
+  };
+
+  const resolveCashOut = async (requestId: number, decision: "paid" | "rejected") => {
+    setSettlementBusy(`cash-out:${requestId}`);
+    try {
+      const { error } = await supabase.rpc("resolve_cash_out", {
+        request_id: requestId,
+        decision,
+        note: cashOutNotes[requestId]?.trim() || null,
+      });
+      if (error) {
+        setStatus(error.message);
+      } else {
+        setStatus(decision === "paid" ? "Cash-out marked paid." : "Cash-out request rejected.");
+        await loadSettlementQueue();
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not resolve cash-out request.");
+    } finally {
+      setSettlementBusy(null);
+    }
+  };
 
   const uploadMp3 = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,6 +206,67 @@ export const AdminDashboard: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {isSettlementAdmin && (
+        <section className="rounded-2xl bg-slate-900 border border-amber-500/30 p-4 space-y-3">
+          <h2 className="font-bold text-amber-300">Settlement Queue</h2>
+          {queueError && <p role="alert" className="text-rose-300">{queueError}</p>}
+
+          <div className="space-y-2">
+            <h3 className="font-semibold text-slate-200">Pending Cash-Ins</h3>
+            {cashInRequests.length ? cashInRequests.map((request) => (
+              <div key={request.id} className="rounded-xl bg-slate-950/70 p-3 space-y-2">
+                <p>₱{Number(request.amount).toFixed(2)} via {request.payment_rail}</p>
+                <p className="text-slate-400">Reference: {request.reference_number || "—"}</p>
+                <button
+                  type="button"
+                  disabled={settlementBusy !== null}
+                  onClick={() => void approveCashIn(request.id)}
+                  className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
+                >
+                  {settlementBusy === `cash-in:${request.id}` ? "Approving..." : "Approve"}
+                </button>
+              </div>
+            )) : <p className="text-slate-400">No pending cash-ins.</p>}
+          </div>
+
+          <div className="space-y-2 border-t border-slate-800 pt-3">
+            <h3 className="font-semibold text-slate-200">Pending Cash-Outs</h3>
+            {cashOutRequests.length ? cashOutRequests.map((request) => (
+              <div key={request.id} className="rounded-xl bg-slate-950/70 p-3 space-y-2">
+                <p>₱{Number(request.amount_php).toFixed(2)} via {request.payment_rail}</p>
+                <p className="text-slate-300">Payout destination: {request.payout_destination}</p>
+                <p className="text-slate-400">Fee: ₱{Number(request.fee_php).toFixed(2)} · Net PHP: ₱{Number(request.net_php).toFixed(2)}</p>
+                <input
+                  value={cashOutNotes[request.id] ?? ""}
+                  onChange={(event) => setCashOutNotes((notes) => ({ ...notes, [request.id]: event.target.value }))}
+                  placeholder="Optional payout reference / note"
+                  className="w-full rounded-xl bg-slate-800 p-2.5"
+                  aria-label={`Optional note for cash-out ${request.id}`}
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={settlementBusy !== null}
+                    onClick={() => void resolveCashOut(request.id, "paid")}
+                    className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
+                  >
+                    {settlementBusy === `cash-out:${request.id}` ? "Saving..." : "Mark Paid"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settlementBusy !== null}
+                    onClick={() => void resolveCashOut(request.id, "rejected")}
+                    className="rounded-lg bg-rose-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            )) : <p className="text-slate-400">No pending cash-outs.</p>}
+          </div>
+        </section>
+      )}
 
       {status && <p className="text-amber-300">{status}</p>}
     </div>

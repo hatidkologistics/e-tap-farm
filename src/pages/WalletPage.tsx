@@ -1,20 +1,103 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { CASH_OUT_FEE_PCT, DAILY_PAYOUT_CAP_PCT, DAILY_PAYOUT_CAP_WINDOW, economyFraming, MIN_CASH_OUT_PHP } from "../config/economy";
 import { computeCashOutFee } from "../lib/riskEngine";
 
+interface PaymentRailConfig {
+  rail: string;
+  account_name: string;
+  account_number: string;
+  instructions: string;
+}
+
+const cashInPresets = [100, 300, 500, 1000, 2500];
+const cashOutPresets = [100, 200, 500, 1000];
+
 export const WalletPage: React.FC = () => {
   const [amount, setAmount] = useState(300);
   const [cashOutAmount, setCashOutAmount] = useState(MIN_CASH_OUT_PHP);
-  const [rail, setRail] = useState<"gcash" | "maya">("gcash");
+  const [rail, setRail] = useState("");
   const [cashOutRail, setCashOutRail] = useState<"gcash" | "maya">("gcash");
+  const [paymentRails, setPaymentRails] = useState<PaymentRailConfig[]>([]);
   const [refNo, setRefNo] = useState("");
   const [payoutDestination, setPayoutDestination] = useState("");
+  const [eligibleBalance, setEligibleBalance] = useState(0);
+  const [dailyCapUsed, setDailyCapUsed] = useState(0);
+  const [capacityLoaded, setCapacityLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
+  const dailyCap = Number((eligibleBalance * DAILY_PAYOUT_CAP_PCT / 100).toFixed(2));
+  const remainingDailyCap = Math.max(0, Number((dailyCap - dailyCapUsed).toFixed(2)));
+  const cashOutFee = computeCashOutFee(cashOutAmount);
+  const estimatedNetPayout = Number((cashOutAmount - cashOutFee).toFixed(2));
+
+  const loadCashOutCapacity = async () => {
+    setCapacityLoaded(false);
+    const { data: wallet, error: walletError } = await supabase
+      .from("wallets")
+      .select("withdrawable_php")
+      .maybeSingle();
+    if (walletError) {
+      setMsg(walletError.message);
+      return;
+    }
+
+    const now = new Date();
+    const utcDayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const { data: requests, error: requestsError } = await supabase
+      .from("cash_out_requests")
+      .select("amount_php,status")
+      .gte("created_at", utcDayStart.toISOString());
+    if (requestsError) {
+      setMsg(requestsError.message);
+      return;
+    }
+
+    setEligibleBalance(Number(wallet?.withdrawable_php ?? 0));
+    setDailyCapUsed((requests ?? []).reduce((total, request) => (
+      ["rejected", "cancelled"].includes(String(request.status))
+        ? total
+        : total + Number(request.amount_php ?? 0)
+    ), 0));
+    setCapacityLoaded(true);
+  };
+
+  useEffect(() => {
+    const loadPaymentRails = async () => {
+      const { data, error } = await supabase
+        .from("payment_rails_config")
+        .select("rail,account_name,account_number,instructions")
+        .eq("is_active", true)
+        .order("rail");
+      if (error) {
+        setMsg(error.message);
+        return;
+      }
+
+      const activeRails = (data ?? []) as PaymentRailConfig[];
+      setPaymentRails(activeRails);
+      setRail((currentRail) => (
+        activeRails.some((item) => item.rail === currentRail)
+          ? currentRail
+          : activeRails[0]?.rail ?? ""
+      ));
+    };
+
+    void loadPaymentRails();
+    void loadCashOutCapacity();
+  }, []);
+
   const submitCashIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!refNo.trim()) {
+      setMsg("Enter a non-empty payment reference number.");
+      return;
+    }
+    if (!rail) {
+      setMsg("There are no active payment rails available.");
+      return;
+    }
     setBusy(true);
     try {
       const { error } = await supabase.rpc("request_cash_in", {
@@ -33,6 +116,10 @@ export const WalletPage: React.FC = () => {
 
   const submitCashOut = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!capacityLoaded || cashOutAmount > remainingDailyCap) {
+      setMsg("Cash-out amount exceeds the remaining UTC daily cap.");
+      return;
+    }
     setBusy(true);
     try {
       const { data, error } = await supabase.rpc("request_cash_out", {
@@ -43,7 +130,10 @@ export const WalletPage: React.FC = () => {
       setMsg(error
         ? error.message
         : `Cash-out request submitted. Estimated net payout: ₱${Number(data?.net_php ?? 0).toFixed(2)}.`);
-      if (!error) setPayoutDestination("");
+      if (!error) {
+        setPayoutDestination("");
+        await loadCashOutCapacity();
+      }
     } catch (error) {
       setMsg(error instanceof Error ? error.message : "Cash-out request failed.");
     } finally {
@@ -61,13 +151,38 @@ export const WalletPage: React.FC = () => {
       <p className="text-[10px] text-slate-500">{economyFraming} Soft points are separate from eligible withdrawable PHP.</p>
       <form onSubmit={submitCashIn} className="space-y-2 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-In</h3>
-        <select value={rail} onChange={(e) => setRail(e.target.value as "gcash" | "maya")} className="w-full rounded-xl bg-slate-800 p-2.5">
-          <option value="gcash">GCash</option>
-          <option value="maya">Maya</option>
+        <div className="rounded-xl border border-emerald-500/30 bg-slate-950/70 p-3 space-y-2">
+          <h4 className="font-semibold text-emerald-300">Send Payment To</h4>
+          {paymentRails.length ? paymentRails.map((paymentRail) => (
+            <div key={paymentRail.rail} className="rounded-lg bg-slate-900 p-2.5 space-y-1">
+              <p className="font-semibold text-slate-100">{paymentRail.rail}</p>
+              <p><span className="text-slate-400">Account name:</span> {paymentRail.account_name}</p>
+              <p><span className="text-slate-400">Account number:</span> {paymentRail.account_number}</p>
+              {paymentRail.instructions && <p className="whitespace-pre-wrap text-slate-300">{paymentRail.instructions}</p>}
+            </div>
+          )) : <p className="text-slate-400">No active payment rails are currently available.</p>}
+          <p className="text-amber-300">Deposits are simulation/utility credits and remain pending manual verification.</p>
+        </div>
+        <select
+          value={rail}
+          onChange={(e) => setRail(e.target.value)}
+          required
+          disabled={!paymentRails.length}
+          className="w-full rounded-xl bg-slate-800 p-2.5 disabled:opacity-50"
+          aria-label="Cash-in payment rail"
+        >
+          {paymentRails.map((paymentRail) => <option key={paymentRail.rail} value={paymentRail.rail}>{paymentRail.rail}</option>)}
         </select>
         <input type="number" min={50} step="0.01" value={amount} onChange={(e) => setAmount(Number(e.target.value))} className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <input value={refNo} onChange={(e) => setRefNo(e.target.value)} required placeholder="Payment Reference #" className="w-full rounded-xl bg-slate-800 p-2.5" />
-        <button type="submit" disabled={busy} className="w-full rounded-xl bg-emerald-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">Submit Cash-In Proof</button>
+        <div className="flex flex-wrap gap-1.5" aria-label="Cash-in amount presets">
+          {cashInPresets.map((preset) => (
+            <button key={preset} type="button" onClick={() => setAmount(preset)} className="rounded-lg bg-slate-800 px-2.5 py-1.5 text-slate-200">
+              ₱{preset.toLocaleString("en-PH")}
+            </button>
+          ))}
+        </div>
+        <input value={refNo} onChange={(e) => setRefNo(e.target.value)} required minLength={1} placeholder="Unique payment reference #" autoComplete="off" className="w-full rounded-xl bg-slate-800 p-2.5" />
+        <button type="submit" disabled={busy || !paymentRails.length} className="w-full rounded-xl bg-emerald-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">Submit Cash-In Proof</button>
       </form>
       <form onSubmit={submitCashOut} className="space-y-2 border-t border-slate-800 pt-3 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-Out Request</h3>
@@ -80,6 +195,21 @@ export const WalletPage: React.FC = () => {
           className="w-full rounded-xl bg-slate-800 p-2.5"
           aria-label="Cash-out amount in Philippine pesos"
         />
+        <div className="flex flex-wrap gap-1.5" aria-label="Cash-out amount presets">
+          {cashOutPresets.map((preset) => (
+            <button key={preset} type="button" onClick={() => setCashOutAmount(preset)} className="rounded-lg bg-slate-800 px-2.5 py-1.5 text-slate-200">
+              ₱{preset.toLocaleString("en-PH")}
+            </button>
+          ))}
+          <button type="button" onClick={() => setCashOutAmount(remainingDailyCap)} className="rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-amber-200">
+            20% Cap
+          </button>
+        </div>
+        <div className="rounded-xl bg-slate-950/70 p-2.5 text-slate-300 space-y-1" aria-live="polite">
+          <p>5% fee: ₱{cashOutFee.toFixed(2)}</p>
+          <p>Estimated net payout: ₱{estimatedNetPayout.toFixed(2)}</p>
+          <p>Remaining UTC daily cap: {capacityLoaded ? `₱${remainingDailyCap.toFixed(2)}` : "Loading..."}</p>
+        </div>
         <select value={cashOutRail} onChange={(e) => setCashOutRail(e.target.value as "gcash" | "maya")} className="w-full rounded-xl bg-slate-800 p-2.5">
           <option value="gcash">GCash payout</option>
           <option value="maya">Maya payout</option>
@@ -91,7 +221,7 @@ export const WalletPage: React.FC = () => {
           placeholder="GCash / Maya payout number"
           className="w-full rounded-xl bg-slate-800 p-2.5"
         />
-        <button type="submit" disabled={busy} className="w-full rounded-xl bg-amber-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">
+        <button type="submit" disabled={busy || !capacityLoaded || cashOutAmount < MIN_CASH_OUT_PHP || cashOutAmount > eligibleBalance || cashOutAmount > remainingDailyCap} className="w-full rounded-xl bg-amber-500 text-slate-950 font-bold py-2.5 disabled:opacity-50">
           Request Eligible Cash-Out
         </button>
       </form>
