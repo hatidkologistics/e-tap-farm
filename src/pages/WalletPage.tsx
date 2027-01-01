@@ -6,12 +6,11 @@ import { computeCashOutFee } from "../lib/riskEngine";
 interface PaymentRailConfig {
   rail: string;
   qr_image_url: string;
-  hide_account_details: boolean;
 }
 
 const fallbackPaymentRails: PaymentRailConfig[] = [
-  { rail: "gcash", qr_image_url: "/payments/gcash-qr.png", hide_account_details: true },
-  { rail: "maya", qr_image_url: "/payments/maya-qr.png", hide_account_details: true },
+  { rail: "gcash", qr_image_url: "/payments/gcash-qr.png" },
+  { rail: "maya", qr_image_url: "/payments/maya-qr.png" },
 ];
 const cashInPresets = [100, 300, 500, 1000, 2500];
 const cashOutPresets = [100, 200, 500, 1000];
@@ -71,7 +70,7 @@ export const WalletPage: React.FC = () => {
     const loadPaymentRails = async () => {
       const { data, error } = await supabase
         .from("payment_rails_config")
-        .select("rail,qr_image_url,hide_account_details,is_active")
+        .select("rail,qr_image_url,is_active")
         .eq("is_active", true)
         .order("rail");
       if (error) {
@@ -83,14 +82,13 @@ export const WalletPage: React.FC = () => {
 
       const activeRails = (data ?? [])
         .map((row) => {
-          const configured = row as Pick<PaymentRailConfig, "rail" | "qr_image_url" | "hide_account_details">;
+          const configured = row as Pick<PaymentRailConfig, "rail" | "qr_image_url">;
           const railName = String(configured.rail).toLowerCase();
           const fallback = fallbackPaymentRails.find((item) => item.rail === railName);
           return fallback
             ? {
                 rail: railName,
                 qr_image_url: configured.qr_image_url || fallback.qr_image_url,
-                hide_account_details: configured.hide_account_details ?? true,
               }
             : null;
         })
@@ -176,7 +174,7 @@ export const WalletPage: React.FC = () => {
             <div key={paymentRail.rail} className="flex flex-col items-center gap-2 rounded-lg bg-slate-900 p-3">
               <span className="rounded-full bg-sky-500/15 px-3 py-1 font-bold uppercase text-sky-200">{paymentRail.rail}</span>
               {unavailableQrRails[paymentRail.rail]
-                ? <p role="status" className="flex h-52 w-52 items-center justify-center rounded-lg border border-dashed border-slate-600 px-4 text-center text-[10px] text-slate-400">QR image unavailable.</p>
+                ? <p role="status" className="flex h-52 w-52 items-center justify-center rounded-lg border border-dashed border-slate-600 px-4 text-center text-[10px] text-slate-400">QR image unavailable. Upload is pending or the configured URL could not be loaded.</p>
                 : <img
                     src={paymentRail.qr_image_url || fallbackPaymentRails.find((item) => item.rail === paymentRail.rail)?.qr_image_url}
                     alt={`${paymentRail.rail} payment QR code`}
