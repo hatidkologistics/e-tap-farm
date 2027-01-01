@@ -15,8 +15,24 @@ interface FarmSlot {
   care_count: number;
   last_cared_at: string | null;
 }
+interface OfflineFarmAction {
+  client_tx_id: string;
+  queued_at: string;
+  action: "plant_farm_slot" | "care_farm_slot";
+  slot_index: number;
+  item_key?: string;
+}
 
 const SLOT_COUNT = 9;
+const queueStorageKey = (userId: string) => `etap-farm-offline:${userId}`;
+const readOfflineQueue = (userId: string): OfflineFarmAction[] => {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(queueStorageKey(userId)) ?? "[]");
+    return Array.isArray(data) ? data as OfflineFarmAction[] : [];
+  } catch {
+    return [];
+  }
+};
 const EMPTY_SLOTS: Array<FarmSlot | null> = Array.from({ length: SLOT_COUNT }, () => null);
 const durationLabel = (milliseconds: number) => {
   const hours = Math.max(0, Math.ceil(milliseconds / 3_600_000));
@@ -31,8 +47,13 @@ export const FarmPage: React.FC = () => {
   const [message, setMessage] = useState<string | null>(null);
   const [starterPackClaimed, setStarterPackClaimed] = useState(true);
   const [claimingStarter, setClaimingStarter] = useState(false);
+  const [offlineEligible, setOfflineEligible] = useState(false);
+  const [farmUserId, setFarmUserId] = useState<string | null>(null);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineFarmAction[]>([]);
   const lastTap = useRef<{ slot: number; at: number } | null>(null);
   const claimLock = useRef(false);
+  const reconcilingQueue = useRef(false);
+  const flushQueueRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     let active = true;
@@ -40,6 +61,14 @@ export const FarmPage: React.FC = () => {
       if (error || !data.user) {
         setMessage(error?.message ?? "Sign in to load your farm.");
         return;
+      }
+      setFarmUserId(data.user.id);
+      const { data: eligibility, error: eligibilityError } = await supabase.rpc("farm_offline_eligible");
+      if (active) {
+        setOfflineEligible(Boolean(eligibility));
+        if (eligibilityError) console.warn("Offline farm eligibility unavailable:", eligibilityError.message);
+        const queued = readOfflineQueue(data.user.id);
+        setOfflineQueue(queued);
       }
       const { data: rows, error: loadError } = await supabase
         .from("farm_slots")
@@ -62,10 +91,14 @@ export const FarmPage: React.FC = () => {
         if (row.slot_index >= 0 && row.slot_index < SLOT_COUNT) loaded[row.slot_index] = row as FarmSlot;
       });
       setSlots(loaded);
+      if (navigator.onLine) void flushQueueRef.current();
     });
+    const onOnline = () => { void flushQueueRef.current(); };
+    window.addEventListener("online", onOnline);
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => {
       active = false;
+      window.removeEventListener("online", onOnline);
       window.clearInterval(timer);
     };
   }, []);
@@ -77,12 +110,77 @@ export const FarmPage: React.FC = () => {
     return data.user.id;
   };
 
+  flushQueueRef.current = async () => {
+    if (!navigator.onLine || reconcilingQueue.current) return;
+    reconcilingQueue.current = true;
+    try {
+      const userId = await getUserId();
+      const { data: eligible, error: eligibilityError } = await supabase.rpc("farm_offline_eligible");
+      if (eligibilityError) throw eligibilityError;
+      setOfflineEligible(Boolean(eligible));
+      if (!eligible) {
+        const queued = readOfflineQueue(userId);
+        if (queued.length) setMessage("Offline farm queue retained: only verified, eligible non-F2P accounts can reconcile queued actions.");
+        return;
+      }
+      let remaining = readOfflineQueue(userId);
+      const queued = [...remaining];
+      for (const action of queued) {
+        const { data, error } = await supabase.rpc("reconcile_farm_action", {
+          p_client_tx_id: action.client_tx_id,
+          p_queued_at: action.queued_at,
+          p_action: action.action,
+          p_slot_index: action.slot_index,
+          p_item_key: action.item_key ?? null,
+        });
+        if (error) throw error;
+        if (action.action === "plant_farm_slot" || action.action === "care_farm_slot") {
+          setSlots((current) => current.map((slot, index) => index === action.slot_index
+            ? { ...data, user_id: userId } as FarmSlot
+            : slot));
+        }
+        remaining = remaining.filter((entry) => entry.client_tx_id !== action.client_tx_id);
+        localStorage.setItem(queueStorageKey(userId), JSON.stringify(remaining));
+        setOfflineQueue(remaining);
+      }
+      if (queued.length) setMessage("Offline farm actions reconciled with server time.");
+    } catch (error) {
+      setMessage(error instanceof Error ? `Offline queue reconciliation paused: ${error.message}` : "Offline queue reconciliation paused.");
+    } finally {
+      reconcilingQueue.current = false;
+    }
+  };
+
+  const queueOfflineAction = async (action: Omit<OfflineFarmAction, "client_tx_id" | "queued_at">) => {
+    if (!offlineEligible) throw new Error("Offline mutations are only available to verified, eligible non-F2P accounts.");
+    const userId = farmUserId;
+    if (!userId) throw new Error("Reconnect once to load your account before queuing an offline action.");
+    const current = readOfflineQueue(userId);
+    if (current.some((entry) => entry.slot_index === action.slot_index)) {
+      throw new Error("This slot already has a queued offline action.");
+    }
+    const queuedAt = Date.now();
+    const entry: OfflineFarmAction = {
+      ...action,
+      client_tx_id: crypto.randomUUID(),
+      queued_at: new Date(queuedAt).toISOString(),
+    };
+    const next = [...current, entry];
+    localStorage.setItem(queueStorageKey(userId), JSON.stringify(next));
+    setOfflineQueue(next);
+    setMessage("Farm action queued locally. It will be server-validated when you reconnect.");
+  };
+
   const plantOrRaise = async (slotIndex: number) => {
     const item = getFarmItem(selectedItem);
     if (!item || slots[slotIndex]) return;
     setBusySlot(slotIndex);
     setMessage(null);
     try {
+      if (!navigator.onLine) {
+        await queueOfflineAction({ action: "plant_farm_slot", slot_index: slotIndex, item_key: item.key });
+        return;
+      }
       const userId = await getUserId();
       const { data, error } = await supabase.rpc("plant_farm_slot", { p_slot_index: slotIndex, p_item_key: item.key });
       if (error) throw error;
@@ -102,6 +200,10 @@ export const FarmPage: React.FC = () => {
     setBusySlot(slot.slot_index);
     setMessage(null);
     try {
+      if (!navigator.onLine) {
+        await queueOfflineAction({ action: "care_farm_slot", slot_index: slot.slot_index });
+        return;
+      }
       const { data, error } = await supabase.rpc("care_farm_slot", { p_slot_index: slot.slot_index });
       if (error) throw error;
       setSlots((current) => current.map((entry, index) => index === slot.slot_index
@@ -176,6 +278,11 @@ export const FarmPage: React.FC = () => {
       <div>
         <h2 className="font-bold text-amber-300">Farm Plots & Pens</h2>
         <p className="mt-1 text-xs text-slate-400">Plant or raise crops, stagger timers, and water/feed on care intervals. Each slot renews after its {CYCLE_DAYS}-day season. Harvest is server-locked to one claim per cycle.</p>
+        <div className="mt-2 flex flex-wrap gap-2 text-[10px]">
+          <span className="rounded-full bg-emerald-500/10 px-2 py-1 font-bold text-emerald-300">Crops · {crops.length}</span>
+          <span className="rounded-full bg-sky-500/10 px-2 py-1 font-bold text-sky-300">Livestock · {livestock.length}</span>
+          {offlineQueue.length > 0 && <span className="rounded-full bg-amber-500/10 px-2 py-1 font-bold text-amber-200">{offlineQueue.length} queued</span>}
+        </div>
       </div>
       <div className="flex items-center gap-2">
         <select value={selectedItem} onChange={(event) => setSelectedItem(event.target.value)} className="min-w-0 flex-1 rounded-xl bg-slate-800 p-2 text-xs">
@@ -198,6 +305,7 @@ export const FarmPage: React.FC = () => {
             ? (slot.slot_type === "crop" && "careIntervalHours" in item ? item.careIntervalHours : ("feedEveryHours" in item ? item.feedEveryHours : 0))
             : 0;
           const careLocked = Boolean(slot?.last_cared_at && now - new Date(slot.last_cared_at).getTime() < careHours * 3_600_000);
+          const pending = offlineQueue.find((action) => action.slot_index === index);
           return (
             <article key={index} className="min-h-32 rounded-xl border border-slate-700 bg-slate-950/60 p-2 text-xs">
               <div className="mb-1 text-[9px] font-bold uppercase tracking-wide text-slate-500">Slot {index + 1}</div>
@@ -205,17 +313,19 @@ export const FarmPage: React.FC = () => {
                 <>
                   <div className="font-bold">{item.icon} {item.name}</div>
                   <div className="mt-1 text-[10px] text-slate-400">{expired ? "Season ended · renew" : ready ? "Ready to harvest" : `Ready in ${durationLabel(readyAt - now)}`}</div>
-                  <div className="text-[10px] text-slate-500">Season {durationLabel(new Date(slot.cycle_expires_at).getTime() - now)} · care {slot.care_count}/3</div>
+                  <div className="text-[10px] text-slate-500">Growth {item.growthHours}h · 7-day cycle {durationLabel(new Date(slot.cycle_expires_at).getTime() - now)} · care {slot.care_count}/3</div>
+                  <div className="text-[10px] text-slate-500">Care interval {careHours}h</div>
+                  {slot.last_cared_at && <div className="text-[10px] text-slate-500">{careLocked ? `Water / Feed in ${durationLabel(careHours * 3_600_000 - (now - new Date(slot.last_cared_at).getTime()))}` : "Water / Feed available"}</div>}
                   {expired ? (
                     <button type="button" disabled={busySlot === index} onClick={() => renewSlot(slot)} className="mt-2 w-full rounded-lg bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 disabled:opacity-50">Renew 7-day cycle</button>
                   ) : ready ? (
                     <button type="button" disabled={busySlot === index} onClick={() => claimSlotHarvest(slot)} className="mt-2 w-full rounded-lg bg-emerald-500 py-1 text-[10px] font-bold text-slate-950 disabled:opacity-50">{busySlot === index ? "Claiming..." : "Double-tap harvest"}</button>
                   ) : (
-                    <button type="button" disabled={busySlot === index || slot.care_count >= 3 || careLocked} onClick={() => careForSlot(slot)} className="mt-2 w-full rounded-lg bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 disabled:opacity-40">{slot.slot_type === "crop" ? "Water" : "Feed"}{careLocked ? " · waiting" : ""}</button>
+                    <button type="button" disabled={busySlot === index || Boolean(pending) || slot.care_count >= 3 || careLocked} onClick={() => careForSlot(slot)} className="mt-2 w-full rounded-lg bg-sky-500/20 py-1 text-[10px] font-bold text-sky-200 disabled:opacity-40">{pending ? "Queued offline" : slot.slot_type === "crop" ? "Water" : "Feed"}{careLocked ? " · waiting" : ""}</button>
                   )}
                 </>
               ) : (
-                <button type="button" disabled={busySlot === index} onClick={() => plantOrRaise(index)} className="mt-5 w-full rounded-lg bg-emerald-500/20 py-2 text-[10px] font-bold text-emerald-200 disabled:opacity-50">Plant / Raise</button>
+                <button type="button" disabled={busySlot === index || Boolean(pending)} onClick={() => plantOrRaise(index)} className="mt-5 w-full rounded-lg bg-emerald-500/20 py-2 text-[10px] font-bold text-emerald-200 disabled:opacity-50">{pending ? "Queued offline" : "Plant / Raise"}</button>
               )}
             </article>
           );

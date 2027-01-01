@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { HowToPlay } from "./HowToPlay";
 
 interface Props {
   username: string;
@@ -82,6 +83,7 @@ export const CharacterHeader: React.FC<Props> = ({ username, role, onNavigate })
         <div className="flex shrink-0 gap-2">
           <button type="button" onClick={() => setShowProfile(true)} className="font-semibold text-sky-300">Profile</button>
           <button type="button" onClick={() => setShowRole(true)} className="font-semibold text-sky-300">Role</button>
+          <HowToPlay />
         </div>
       </div>
       {showProfile && (

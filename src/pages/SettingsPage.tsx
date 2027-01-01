@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { supabase } from "../lib/supabase";
+import { HowToPlay } from "../components/HowToPlay";
 
 export const SettingsPage: React.FC = () => {
   const [reqType, setReqType] = useState<"change_gmail" | "change_sim" | "change_payout" | "full_recovery">("change_payout");
@@ -26,6 +27,10 @@ export const SettingsPage: React.FC = () => {
   return (
     <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
       <h2 className="font-bold text-amber-300">Account Bindings & Recovery</h2>
+      <div className="rounded-xl bg-slate-950/60 p-3 text-xs">
+        <p className="mb-2 text-slate-400">Game guide and non-investment simulation details.</p>
+        <HowToPlay />
+      </div>
       <form onSubmit={requestChange} className="space-y-2 text-xs">
         <select value={reqType} onChange={(e) => setReqType(e.target.value as any)} className="w-full rounded-xl bg-slate-800 p-2.5">
           <option value="change_payout">Change GCash / Maya #</option>
