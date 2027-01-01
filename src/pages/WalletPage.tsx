@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { supabase } from "../lib/supabase";
-import { CASH_OUT_FEE_PCT, DAILY_PAYOUT_CAP_PCT, MIN_CASH_OUT_PHP } from "../config/economy";
+import { CASH_OUT_FEE_PCT, DAILY_PAYOUT_CAP_PCT, DAILY_PAYOUT_CAP_WINDOW, economyFraming, MIN_CASH_OUT_PHP } from "../config/economy";
 import { computeCashOutFee } from "../lib/riskEngine";
 
 export const WalletPage: React.FC = () => {
@@ -56,8 +56,9 @@ export const WalletPage: React.FC = () => {
       <h2 className="font-bold text-amber-300">Wallet (GCash / Maya)</h2>
       <p className="text-xs text-slate-400">
         Eligible verified accounts only: minimum cash-out ₱{MIN_CASH_OUT_PHP} • {CASH_OUT_FEE_PCT}% service fee
-        (₱{computeCashOutFee(cashOutAmount)} estimated fee) • daily cap: {DAILY_PAYOUT_CAP_PCT}% of eligible balance.
+        (₱{computeCashOutFee(cashOutAmount)} estimated fee) • daily cap: {DAILY_PAYOUT_CAP_PCT}% of eligible balance per {DAILY_PAYOUT_CAP_WINDOW}.
       </p>
+      <p className="text-[10px] text-slate-500">{economyFraming} Soft points are separate from eligible withdrawable PHP.</p>
       <form onSubmit={submitCashIn} className="space-y-2 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-In</h3>
         <select value={rail} onChange={(e) => setRail(e.target.value as "gcash" | "maya")} className="w-full rounded-xl bg-slate-800 p-2.5">
