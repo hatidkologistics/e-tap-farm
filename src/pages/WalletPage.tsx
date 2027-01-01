@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { CASH_OUT_FEE_PCT, DAILY_PAYOUT_CAP_PCT, DAILY_PAYOUT_CAP_WINDOW, economyFraming, MIN_CASH_OUT_PHP } from "../config/economy";
 import { computeCashOutFee } from "../lib/riskEngine";
+import { loadWallet, WalletSnapshot } from "../lib/wallet";
 
 interface PaymentRailConfig {
   rail: string;
@@ -15,7 +16,7 @@ const fallbackPaymentRails: PaymentRailConfig[] = [
 const cashInPresets = [100, 300, 500, 1000, 2500];
 const cashOutPresets = [100, 200, 500, 1000];
 
-export const WalletPage: React.FC = () => {
+export const WalletPage: React.FC<{ onWalletChange: () => Promise<void> }> = ({ onWalletChange }) => {
   const [amount, setAmount] = useState<number | null>(null);
   const [cashOutAmount, setCashOutAmount] = useState(MIN_CASH_OUT_PHP);
   const [rail, setRail] = useState("");
@@ -31,6 +32,9 @@ export const WalletPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [zoomedQr, setZoomedQr] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
+  const [hasGuildHouse, setHasGuildHouse] = useState(false);
+  const [conversionAmount, setConversionAmount] = useState(1);
 
   const dailyCap = Number((eligibleBalance * DAILY_PAYOUT_CAP_PCT / 100).toFixed(2));
   const remainingDailyCap = Math.max(0, Number((dailyCap - dailyCapUsed).toFixed(2)));
@@ -57,6 +61,23 @@ export const WalletPage: React.FC = () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
+  }, []);
+
+  const loadEconomyWallet = async () => {
+    const snapshot = await loadWallet();
+    setWallet(snapshot);
+    const { data: auth, error: authError } = await supabase.auth.getUser();
+    if (authError || !auth.user) {
+      setMsg(authError?.message ?? "Sign in to load economy balances.");
+      return;
+    }
+    const { data, error } = await supabase.rpc("has_guild_house", { p_user_id: auth.user.id });
+    if (error) setMsg(error.message);
+    else setHasGuildHouse(Boolean(data));
+  };
+
+  useEffect(() => {
+    void loadEconomyWallet();
   }, []);
 
   const loadCashOutCapacity = async () => {
@@ -185,13 +206,68 @@ export const WalletPage: React.FC = () => {
     }
   };
 
+  const convertRewardCredits = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!online) {
+      setMsg("RC🪙 conversion requires an active internet connection.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.rpc("convert_rc_to_b", {
+        p_amount: conversionAmount,
+        p_idempotency_key: crypto.randomUUID(),
+      });
+      if (error) throw error;
+      setMsg(`Converted ${data.rc_spent} RC🪙 into ${data.b_credited} B💎; ${data.burned_rc} RC🪙 burned.`);
+      await loadEconomyWallet();
+      await onWalletChange();
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : "RC🪙 conversion failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const claimQuestShard = async (reason: "plant" | "craft" | "harvest") => {
+    if (!online || busy) return;
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.rpc("award_rc_quest", { p_amount: 5, p_reason: reason });
+      if (error) throw error;
+      setMsg(`${reason} quest shard: ${Number(data.awarded_rc).toFixed(2)} RC🪙 awarded. Daily shard cap: ${data.daily_shard_cap}.`);
+      await loadEconomyWallet();
+      await onWalletChange();
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : "RC🪙 quest claim failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
-      <h2 className="font-bold text-amber-300">Wallet (GCash / Maya)</h2>
+      <h2 className="font-bold text-amber-300">3-Currency Ledger & Wallet</h2>
+      <div className="grid grid-cols-3 gap-2 text-[10px]">
+        <p className="rounded-lg bg-slate-950/70 p-2">Coin <strong className="block text-amber-300">{Number(wallet?.coins ?? 0).toFixed(0)}</strong><span className="text-slate-500">Non-withdrawable sink/fuel</span></p>
+        <p className="rounded-lg bg-slate-950/70 p-2">RC🪙 <strong className="block text-emerald-300">{Number(wallet?.reward_credits ?? 0).toFixed(2)}</strong><span className="text-slate-500">Guild House-gated rewards</span></p>
+        <p className="rounded-lg bg-slate-950/70 p-2">B💎 <strong className="block text-sky-300">{Number(wallet?.b_tokens ?? 0).toFixed(2)}</strong><span className="text-slate-500">Premium / utility token</span></p>
+      </div>
+      <form onSubmit={convertRewardCredits} className="space-y-2 rounded-xl border border-emerald-500/20 bg-slate-950/50 p-3 text-xs">
+        <h3 className="font-semibold text-emerald-200">Convert RC🪙 → B💎</h3>
+        <p className="text-[10px] text-slate-400">90% credited as B💎, 10% RC🪙 burned; 100 RC🪙 daily UTC cap. Guild House ownership is checked by the server.</p>
+        <input type="number" min="1" max="100" step="1" value={conversionAmount} onChange={(event) => setConversionAmount(Number(event.target.value))} aria-label="RC coin conversion amount" className="w-full rounded-xl bg-slate-800 p-2.5" />
+        <button type="submit" disabled={!online || busy || !hasGuildHouse || conversionAmount <= 0 || conversionAmount > Number(wallet?.reward_credits ?? 0)} className="w-full rounded-xl bg-emerald-400 py-2 font-bold text-slate-950 disabled:opacity-50">Convert RC🪙</button>
+        {!hasGuildHouse && <p className="text-[10px] text-amber-200">Own a Guild House to unlock conversions and RC🪙 quests.</p>}
+      </form>
+      <div className="grid grid-cols-3 gap-2">
+        {(["plant", "craft", "harvest"] as const).map((reason) => <button key={reason} type="button" disabled={!online || busy || !hasGuildHouse} onClick={() => void claimQuestShard(reason)} className="rounded-lg bg-emerald-500/15 px-2 py-2 text-[10px] font-bold capitalize text-emerald-100 disabled:opacity-40">Claim {reason} shard</button>)}
+      </div>
       <p className="text-xs text-slate-400">
         Eligible verified accounts only: minimum cash-out ₱{MIN_CASH_OUT_PHP} • {CASH_OUT_FEE_PCT}% service fee
         (₱{computeCashOutFee(cashOutAmount)} estimated fee) • daily cap: {DAILY_PAYOUT_CAP_PCT}% of eligible balance per {DAILY_PAYOUT_CAP_WINDOW}.
       </p>
+      <p className="text-[10px] text-slate-500">Cash-out additionally requires Guild House ownership, enforced server-side. Cash-out requests require an active connection.</p>
       <p className="text-[10px] text-slate-500">{economyFraming} Soft points are separate from eligible withdrawable PHP.</p>
       <form onSubmit={submitCashIn} className="space-y-2 text-xs">
         <h3 className="font-semibold text-slate-200">Cash-In</h3>

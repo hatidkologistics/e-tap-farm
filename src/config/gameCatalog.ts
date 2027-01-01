@@ -18,8 +18,9 @@ export interface CropDefinition {
   key: CropKey;
   name: string;
   icon: string;
-  growthHours: number;
-  careIntervalHours: number;
+  growthTier: "Quick" | "Medium" | "Long";
+  growthMinutes: number;
+  careIntervalMinutes: number;
   yield: number;
   lifespanDays: number;
   shopPrice: number;
@@ -48,14 +49,14 @@ export interface BuildingDefinition {
 }
 
 export const crops: CropDefinition[] = [
-  { key: "palay", name: "Palay", icon: "🌾", growthHours: 18, careIntervalHours: 6, yield: 5, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
-  { key: "kamote", name: "Kamote", icon: "🍠", growthHours: 12, careIntervalHours: 4, yield: 4, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
-  { key: "mais", name: "Mais", icon: "🌽", growthHours: 15, careIntervalHours: 5, yield: 4, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
-  { key: "kamatis", name: "Kamatis", icon: "🍅", growthHours: 10, careIntervalHours: 4, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
-  { key: "sibuyas", name: "Sibuyas", icon: "🧅", growthHours: 14, careIntervalHours: 5, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
-  { key: "kape", name: "Kape", icon: "☕", growthHours: 24, careIntervalHours: 8, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
-  { key: "mangga", name: "Mangga", icon: "🥭", growthHours: 28, careIntervalHours: 8, yield: 2, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
-  { key: "cacao", name: "Cacao", icon: "🍫", growthHours: 32, careIntervalHours: 8, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
+  { key: "palay", name: "Palay", icon: "🌾", growthTier: "Quick", growthMinutes: 20, careIntervalMinutes: 10, yield: 5, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "kamote", name: "Kamote", icon: "🍠", growthTier: "Quick", growthMinutes: 15, careIntervalMinutes: 8, yield: 4, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "mais", name: "Mais", icon: "🌽", growthTier: "Quick", growthMinutes: 30, careIntervalMinutes: 15, yield: 4, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "kamatis", name: "Kamatis", icon: "🍅", growthTier: "Medium", growthMinutes: 60, careIntervalMinutes: 30, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "sibuyas", name: "Sibuyas", icon: "🧅", growthTier: "Medium", growthMinutes: 120, careIntervalMinutes: 45, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 1 },
+  { key: "kape", name: "Kape", icon: "☕", growthTier: "Medium", growthMinutes: 180, careIntervalMinutes: 60, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
+  { key: "mangga", name: "Mangga", icon: "🥭", growthTier: "Long", growthMinutes: 360, careIntervalMinutes: 120, yield: 2, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
+  { key: "cacao", name: "Cacao", icon: "🍫", growthTier: "Long", growthMinutes: 720, careIntervalMinutes: 240, yield: 3, lifespanDays: CYCLE_DAYS, shopPrice: 2 },
 ];
 
 export const livestock: LivestockDefinition[] = [

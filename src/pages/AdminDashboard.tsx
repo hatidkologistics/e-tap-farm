@@ -73,6 +73,24 @@ interface SystemError {
   is_resolved: boolean;
 }
 
+interface TreasuryHealth {
+  color: "Green" | "Yellow" | "Red";
+  float_php: number;
+  daily_cap_php: number;
+  pending_php: number;
+  today_pending_php: number;
+  pending_count: number;
+  utc_day: string;
+}
+
+const decorationOptions = [
+  { id: "flower_bed", label: "Flower bed" },
+  { id: "lamp", label: "Lamp" },
+  { id: "fountain", label: "Fountain" },
+  { id: "tree", label: "Tree" },
+  { id: "statue", label: "Statue" },
+];
+
 const emptySummary: DashboardSummary = {
   total_users: 0,
   active_users: 0,
@@ -116,6 +134,11 @@ export const AdminDashboard: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [treasuryHealth, setTreasuryHealth] = useState<TreasuryHealth | null>(null);
+  const [voucherItems, setVoucherItems] = useState<string[]>([]);
+  const [voucherDiscount, setVoucherDiscount] = useState(25);
+  const [voucherExpiry, setVoucherExpiry] = useState(() => localDateTime(new Date(Date.now() + 24 * 60 * 60_000).toISOString()));
+  const [voucherIdempotencyKey, setVoucherIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const loadDashboard = async () => {
     const [
@@ -127,6 +150,7 @@ export const AdminDashboard: React.FC = () => {
       campaignsResult,
       audit,
       systemErrors,
+      treasury,
     ] = await Promise.all([
       supabase.rpc("admin_get_dashboard"),
       supabase.from("cash_in_requests").select("id,amount,payment_rail,reference_number,created_at").eq("status", "pending").order("created_at"),
@@ -136,6 +160,7 @@ export const AdminDashboard: React.FC = () => {
       supabase.from("etap_ad_campaigns").select("id,title,creative_url,status,starts_at,ends_at,impression_cap,impressions,clicks,reports,created_at").order("created_at", { ascending: false }),
       supabase.from("admin_audit_logs").select("id,actor_id,action,entity_table,entity_id,old_status,new_status,created_at").order("created_at", { ascending: false }).limit(25),
       supabase.from("system_errors").select("id,severity,module,message,is_resolved").order("created_at", { ascending: false }).limit(20),
+      supabase.rpc("admin_get_treasury_health"),
     ]);
 
     const loadErrors = [
@@ -147,6 +172,7 @@ export const AdminDashboard: React.FC = () => {
       campaignsResult.error && `Ad submissions: ${campaignsResult.error.message}`,
       audit.error && `Audit log: ${audit.error.message}`,
       systemErrors.error && `Health logs: ${systemErrors.error.message}`,
+      treasury.error && `Treasury status: ${treasury.error.message}`,
     ].filter(Boolean);
     setLoadError(loadErrors.length ? loadErrors.join(" · ") : null);
     if (overview.data) {
@@ -160,6 +186,7 @@ export const AdminDashboard: React.FC = () => {
     if (campaignsResult.data) setCampaigns(campaignsResult.data as Campaign[]);
     if (audit.data) setAuditEntries(audit.data as AuditEntry[]);
     if (systemErrors.data) setErrors(systemErrors.data as SystemError[]);
+    if (treasury.data) setTreasuryHealth(treasury.data as TreasuryHealth);
     const settings = audioSettings.data?.value_json as { default_volume?: number; global_mute?: boolean } | null;
     if (settings) {
       if (typeof settings.default_volume === "number") setDefaultVolume(settings.default_volume);
@@ -223,6 +250,30 @@ export const AdminDashboard: React.FC = () => {
     const { error } = await supabase.rpc("admin_set_reserve_limit", { p_limit: limit });
     setStatus(error?.message ?? "Treasury reserve limit updated.");
     if (!error) await loadDashboard();
+  };
+
+  const createVoucher = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!voucherItems.length) {
+      setStatus("Select at least one decoration for the voucher.");
+      return;
+    }
+    if (!voucherExpiry || new Date(voucherExpiry).getTime() <= Date.now()) {
+      setStatus("Voucher expiry must be in the future.");
+      return;
+    }
+    const { error } = await supabase.rpc("admin_create_economy_voucher", {
+      p_item_ids: voucherItems,
+      p_discount_pct: voucherDiscount,
+      p_expires_at: new Date(voucherExpiry).toISOString(),
+      p_idempotency_key: voucherIdempotencyKey,
+    });
+    setStatus(error?.message ?? "Discount voucher created and audit-logged.");
+    if (!error) {
+      setVoucherItems([]);
+      setVoucherIdempotencyKey(crypto.randomUUID());
+      await loadDashboard();
+    }
   };
 
   const uploadAudio = async (event: React.FormEvent) => {
@@ -402,7 +453,15 @@ export const AdminDashboard: React.FC = () => {
       <section className={cardClass}>
         <div>
           <h2 className="font-bold text-amber-300">Treasury & Settlement</h2>
-          <p className="mt-1 text-[10px] text-slate-400">Float / reserve · Cash-In approval · Cash-Out verification</p>
+          <p className="mt-1 text-[10px] text-slate-400">Float / reserve · UTC cap and queue health · Cash-In approval · Cash-Out verification</p>
+        </div>
+        <div className={`flex items-center justify-between rounded-xl border p-3 ${
+          treasuryHealth?.color === "Red" ? "border-rose-400/40 bg-rose-500/10 text-rose-200"
+            : treasuryHealth?.color === "Yellow" ? "border-amber-400/40 bg-amber-500/10 text-amber-200"
+              : "border-emerald-400/40 bg-emerald-500/10 text-emerald-200"
+        }`} role="status" aria-label="Treasury health">
+          <span className="font-bold">{treasuryHealth?.color ?? "Loading"} Treasury Health</span>
+          <span className="text-[10px]">UTC cap ₱{Number(treasuryHealth?.daily_cap_php ?? 0).toFixed(2)} · today ₱{Number(treasuryHealth?.today_pending_php ?? 0).toFixed(2)} · pending ₱{Number(treasuryHealth?.pending_php ?? 0).toFixed(2)} ({treasuryHealth?.pending_count ?? 0})</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-xl bg-slate-950/70 p-3"><p className="text-slate-400">Treasury float</p><p className="mt-1 font-bold text-emerald-300">₱{Number(summary.treasury_php).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</p></div>
@@ -436,6 +495,35 @@ export const AdminDashboard: React.FC = () => {
             </div>
           )) : <p className="text-slate-400">No pending cash-outs.</p>}
         </div>
+      </section>
+
+      <section className={cardClass}>
+        <div>
+          <h2 className="font-bold text-amber-300">Decoration Voucher Controls</h2>
+          <p className="mt-1 text-[10px] text-slate-400">Button-based item selection. Server caps discounts at 25% and records voucher ID, items, discount, expiry, creator, and idempotency key in the audit log.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setVoucherItems(decorationOptions.map((item) => item.id))} className="rounded-lg bg-slate-700 px-3 py-2 font-semibold">Select All</button>
+          <button type="button" onClick={() => setVoucherItems([])} className="rounded-lg bg-slate-700 px-3 py-2 font-semibold">Clear</button>
+          {decorationOptions.map((item) => {
+            const selected = voucherItems.includes(item.id);
+            return <button key={item.id} type="button" aria-pressed={selected}
+              onClick={() => setVoucherItems((current) => selected ? current.filter((value) => value !== item.id) : [...current, item.id])}
+              className={`rounded-full border px-3 py-1.5 ${selected ? "border-amber-300 bg-amber-300/20 text-amber-100" : "border-slate-700 bg-slate-950 text-slate-300"}`}>
+              {selected ? "✓ " : ""}{item.label}
+            </button>;
+          })}
+        </div>
+        <form onSubmit={createVoucher} className="grid gap-2 sm:grid-cols-2">
+          <label className="text-[10px] text-slate-400">Discount · max 25%
+            <input type="number" min="0.01" max="25" step="0.01" value={voucherDiscount} onChange={(event) => setVoucherDiscount(Number(event.target.value))} className={`${inputClass} mt-1`} />
+          </label>
+          <label className="text-[10px] text-slate-400">Expires (local time)
+            <input type="datetime-local" value={voucherExpiry} onChange={(event) => setVoucherExpiry(event.target.value)} className={`${inputClass} mt-1`} />
+          </label>
+          <button type="submit" disabled={!voucherItems.length} className="rounded-xl bg-amber-500 py-2.5 font-bold text-slate-950 disabled:opacity-50 sm:col-span-2">Create Decoration Voucher</button>
+        </form>
+        <p className="break-all text-[9px] text-slate-500">Idempotency key: {voucherIdempotencyKey}</p>
       </section>
 
       <section className={cardClass}>

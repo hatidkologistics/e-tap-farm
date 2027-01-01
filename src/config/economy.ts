@@ -12,13 +12,24 @@ export const enforceDailyPayoutCap = true;
 export const serverTimeOnlyHarvest = true;
 
 export const currencyRules = {
-  soft_points: {
-    purpose: "F2P engagement currency",
-    uses: ["check-ins", "missions", "visits", "boosts", "cosmetics", "discounts", "starter care"],
+  coin: {
+    label: "Coin",
+    purpose: "Non-withdrawable sink and gameplay fuel",
+    withdrawable: false,
+  },
+  rc_coin: {
+    label: "RC🪙",
+    purpose: "Guild House-gated investor reward credit",
+    withdrawable: false,
+  },
+  b_diamond: {
+    label: "B💎",
+    purpose: "Premium and utility token",
     withdrawable: false,
   },
   withdrawable_php: {
-    purpose: "Verified and eligible account balance",
+    label: "Eligible PHP",
+    purpose: "Separate verified settlement balance",
     withdrawable: true,
   },
 } as const;
