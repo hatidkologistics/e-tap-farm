@@ -12,4 +12,16 @@ Apply `supabase/migrations/20270101010000_etap_farm_full_content.sql` after the 
 
 The game catalog in `src/config/gameCatalog.ts` defines the eight crops, seven livestock types, five city buildings, and market goods shared by the playable Farm, City, and Market tabs.
 
-The Wallet reads only payment-rail names and QR metadata; account names and numbers are never rendered. Apply `supabase/migrations/20270101033000_payment_qr_privacy.sql` to add safe QR configuration fields with account details hidden by default. Built-in QR paths are `public/payments/gcash-qr.png` and `public/payments/maya-qr.png`; add the corresponding QR image files to enable scanning.
+The Wallet reads only payment-rail names and QR metadata; account names and numbers are never rendered, and `hide_account_details` is enforced as `true`. Apply `supabase/migrations/20270101033000_payment_qr_privacy.sql`, `supabase/migrations/20270101043000_enforce_payment_qr_privacy.sql`, and `supabase/migrations/20270101050000_cash_settlement_admin_rpcs.sql`. Built-in QR paths are `public/payments/gcash-qr.png` and `public/payments/maya-qr.png`; missing files show a clean upload-pending state. Alternatively, upload the images to a public Supabase Storage bucket named `payment-qrs` at `payment-qrs/gcash-qr.png` and `payment-qrs/maya-qr.png`, then configure their public URLs:
+
+```sql
+update public.payment_rails_config
+set qr_image_url = 'https://<PROJECT_REF>.supabase.co/storage/v1/object/public/payment-qrs/gcash-qr.png'
+where rail = 'gcash';
+
+update public.payment_rails_config
+set qr_image_url = 'https://<PROJECT_REF>.supabase.co/storage/v1/object/public/payment-qrs/maya-qr.png'
+where rail = 'maya';
+```
+
+Replace `<PROJECT_REF>` with the Supabase project reference. The migration forces `hide_account_details = true` for every configured rail.

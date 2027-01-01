@@ -53,6 +53,8 @@ export const MissionsPanel: React.FC = () => {
       </div>
       {loading ? <p className="text-xs text-slate-400">Loading missions…</p> : error && missions.length === 0 ? (
         <p role="status" className="text-xs text-rose-300">Missions unavailable: {error}</p>
+      ) : missions.length === 0 ? (
+        <p className="text-xs text-slate-400">No missions are available right now.</p>
       ) : (
         <div className="grid gap-2 sm:grid-cols-3">
           {missions.map((mission) => {

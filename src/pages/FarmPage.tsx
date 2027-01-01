@@ -66,10 +66,10 @@ export const FarmPage: React.FC = () => {
       setFarmUserId(data.user.id);
       const { data: eligibility, error: eligibilityError } = await supabase.rpc("farm_offline_eligible");
       if (active) {
-        setOfflineEligible(Boolean(eligibility));
+        const eligible = Boolean(eligibility);
+        setOfflineEligible(eligible);
         if (eligibilityError) console.warn("Offline farm eligibility unavailable:", eligibilityError.message);
-        const queued = readOfflineQueue(data.user.id);
-        setOfflineQueue(queued);
+        setOfflineQueue(eligible ? readOfflineQueue(data.user.id) : []);
       }
       const { data: rows, error: loadError } = await supabase
         .from("farm_slots")
@@ -126,8 +126,7 @@ export const FarmPage: React.FC = () => {
       if (eligibilityError) throw eligibilityError;
       setOfflineEligible(Boolean(eligible));
       if (!eligible) {
-        const queued = readOfflineQueue(userId);
-        if (queued.length) setMessage("Offline farm queue retained: only verified, eligible non-F2P accounts can reconcile queued actions.");
+        setOfflineQueue([]);
         return;
       }
       let remaining = readOfflineQueue(userId);
