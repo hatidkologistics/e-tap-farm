@@ -91,20 +91,17 @@ export const LiveChatBox: React.FC<Props> = ({ isSuperAdmin = false }) => {
   };
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4" aria-label="Live game chat">
+    <section className="fixed bottom-3 right-3 z-40 w-[min(24rem,calc(100vw-1.5rem))]" aria-label="Live game chat">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((open) => !open)}
-        className="flex w-full items-center justify-between text-left"
+        className="ml-auto flex rounded-full border border-slate-700 bg-slate-900/95 px-3 py-2 text-left text-[10px] font-bold text-amber-300 shadow-lg"
       >
-        <span>
-          <span className="block font-bold text-amber-300">Game Chat</span>
-          <span className="mt-1 block text-[10px] text-slate-500">Messages are rate-limited to 6 per minute and 180 characters.</span>
-        </span>
-        <span className="ml-3 text-xs font-semibold text-slate-300">{expanded ? "Minimize" : "Open"}</span>
+        💬 {expanded ? "Close chat" : "Chat"}
       </button>
-      {expanded && <div className="mt-3 space-y-3">
+      {expanded && <div className="mb-2 space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-3 shadow-2xl">
+      <p className="text-[10px] text-slate-500">Messages are rate-limited to 6 per minute and 180 characters.</p>
       <div className="grid grid-cols-3 gap-1 text-xs">
         {(["global", "guild", "pinned"] as const).map((value) => (
           <button key={value} type="button" onClick={() => setChannel(value)} className={`rounded-lg px-3 py-2 uppercase font-semibold ${channel === value ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-300"}`}>

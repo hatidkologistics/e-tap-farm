@@ -20,6 +20,7 @@ import { AdminDashboard } from "./pages/AdminDashboard";
 import { loadWallet } from "./lib/wallet";
 import { MissionsPanel } from "./components/MissionsPanel";
 import { EstateCanvas } from "./components/EstateCanvas";
+import { GuildHousePage } from "./pages/GuildHousePage";
 
 interface AppUpdate {
   version_code: string;
@@ -146,44 +147,17 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-10">
-      {showUpdate && latestUpdate && (
-        <UpdateBanner
-          versionCode={latestUpdate.version_code}
-          title={latestUpdate.title}
-          summary={latestUpdate.summary}
-          isMandatory={latestUpdate.is_mandatory}
-          onDismiss={() => {
-            try {
-              window.localStorage.setItem("etap_dismissed_update", latestUpdate.version_code);
-            } catch {
-              // Keep the current-session dismissal even when browser storage is unavailable.
-            }
-            setDismissedVersion(latestUpdate.version_code);
-          }}
-        />
-      )}
-
-      <div className={`mx-auto space-y-4 p-4 ${tab === "farm" || tab === "city" ? "max-w-5xl" : "max-w-xl"}`}>
-        <div className="flex items-center justify-between">
-          <h1 className="font-extrabold text-amber-400 text-lg">E-TAP FARM</h1>
-          {adminAccess && <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">SUPER ADMIN</span>}
+    <div className="min-h-dvh bg-slate-950 text-slate-100">
+      <header className="fixed inset-x-0 top-0 z-40 flex h-14 items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/95 px-3 backdrop-blur">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="shrink-0 text-sm font-extrabold text-amber-400">E-TAP FARM</h1>
+          {adminAccess && <span className="hidden rounded bg-amber-500/20 px-2 py-0.5 text-[9px] text-amber-300 sm:inline">SUPER ADMIN</span>}
+          <CharacterHeader
+            username={profile?.username ?? "Farmer"}
+            role={profile?.role ?? "player"}
+            onNavigate={navigate}
+          />
         </div>
-
-        <AudioPlayerBar
-          mode={musicMode}
-          onChangeMode={(m) => {
-            setMusicMode(m);
-            audioEngine.setMode(m);
-          }}
-        />
-
-        <CharacterHeader
-          username={profile?.username ?? "Farmer"}
-          role={profile?.role ?? "player"}
-          onNavigate={navigate}
-        />
-
         <LayoutHUD
           coins={wallet.coins}
           rewardCredits={wallet.reward_credits}
@@ -192,20 +166,51 @@ export default function App() {
           activeTab={tab}
           onSelectTab={navigate}
         />
+      </header>
 
-        <MissionsPanel />
-        {(tab === "farm" || tab === "city") && <EstateCanvas onWalletChange={refreshWallet} />}
+      {showUpdate && latestUpdate && (
+        <div className="fixed right-2 top-16 z-40">
+          <UpdateBanner
+            versionCode={latestUpdate.version_code}
+            title={latestUpdate.title}
+            summary={latestUpdate.summary}
+            isMandatory={latestUpdate.is_mandatory}
+            onDismiss={() => {
+              try {
+                window.localStorage.setItem("etap_dismissed_update", latestUpdate.version_code);
+              } catch {
+                // Keep the current-session dismissal even when browser storage is unavailable.
+              }
+              setDismissedVersion(latestUpdate.version_code);
+            }}
+          />
+        </div>
+      )}
+
+      <main className={tab === "farm" ? "min-h-dvh px-2 pb-20 pt-16" : "mx-auto min-h-dvh max-w-5xl space-y-4 px-3 pb-20 pt-20 sm:px-5"}>
         {tab === "farm" && <FarmPage />}
+        {tab === "estate" && <EstateCanvas onWalletChange={refreshWallet} onOpenGuildHouse={() => navigate("guild")} />}
+        {tab === "guild" && <GuildHousePage onWalletChange={refreshWallet} onOpenEstate={() => navigate("estate")} />}
         {tab === "city" && <CityPage />}
         {tab === "market" && <MarketPage />}
-        {tab === "events" && <EventsPage onWalletChange={refreshWallet} />}
+        {tab === "events" && <EventsPage />}
         {tab === "wallet" && <WalletPage onWalletChange={refreshWallet} />}
         {tab === "friends" && <FriendVisitPage />}
         {tab === "settings" && <SettingsPage />}
         {tab === "admin" && adminAccess && <AdminDashboard />}
+      </main>
 
-        <LiveChatBox isSuperAdmin={adminAccess} />
+      <div className="fixed bottom-3 left-3 z-40 flex max-w-[calc(100vw-6rem)] gap-2">
+        <AudioPlayerBar
+          mode={musicMode}
+          onChangeMode={(m) => {
+            setMusicMode(m);
+            audioEngine.setMode(m);
+          }}
+        />
+        <MissionsPanel />
       </div>
+      <LiveChatBox isSuperAdmin={adminAccess} />
     </div>
   );
 }
