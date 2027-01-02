@@ -19,26 +19,42 @@ interface EstateState {
   has_guild_house: boolean;
 }
 
-function isEstateState(data: unknown): data is EstateState {
-  if (typeof data !== "object" || data === null) return false;
-  const candidate = data as Partial<EstateState>;
-  const width = Number(candidate.parcels?.width);
-  const height = Number(candidate.parcels?.height);
-  return Boolean(
-    Array.isArray(candidate.objects)
-    && candidate.objects.every((object) =>
-      object
-      && typeof object === "object"
-      && typeof object.id === "string"
-      && typeof object.object_key === "string"
-      && typeof object.item_key === "string"
-      && Number.isFinite(Number(object.x))
-      && Number.isFinite(Number(object.y))
-      && typeof object.purchased_at === "string"
-    )
-    && Number.isSafeInteger(width) && width > 0 && width <= 64
-    && Number.isSafeInteger(height) && height > 0 && height <= 64
-  );
+const DEFAULT_ESTATE: EstateState = {
+  objects: [],
+  parcels: { width: 16, height: 16 },
+  has_guild_house: false,
+};
+
+function normalizeEstateState(data: unknown): EstateState | null {
+  if (typeof data !== "object" || data === null) return null;
+  const candidate = data as Record<string, unknown>;
+  const rawObjects = Array.isArray(candidate.objects) ? candidate.objects : [];
+  const rawParcels = (candidate.parcels ?? {}) as Record<string, unknown>;
+
+  const width = Number(rawParcels.width ?? 16);
+  const height = Number(rawParcels.height ?? 16);
+  const validWidth = Number.isSafeInteger(width) && width > 0 && width <= 64 ? width : 16;
+  const validHeight = Number.isSafeInteger(height) && height > 0 && height <= 64 ? height : 16;
+
+  const objects: EstateObject[] = rawObjects
+    .filter((obj): obj is Record<string, unknown> => Boolean(obj && typeof obj === "object"))
+    .map((obj, idx) => ({
+      id: String(obj.id ?? `obj-${idx}`),
+      object_key: String(obj.object_key ?? obj.item_key ?? "farm_slot"),
+      item_key: String(obj.item_key ?? "farm_slot"),
+      x: Number.isFinite(Number(obj.x)) ? Number(obj.x) : 0,
+      y: Number.isFinite(Number(obj.y)) ? Number(obj.y) : 0,
+      rotation: Number.isFinite(Number(obj.rotation)) ? Number(obj.rotation) : 0,
+      level: Number.isFinite(Number(obj.level)) ? Number(obj.level) : 1,
+      effective_paid_b: Number.isFinite(Number(obj.effective_paid_b)) ? Number(obj.effective_paid_b) : 0,
+      purchased_at: String(obj.purchased_at ?? new Date(0).toISOString()),
+    }));
+
+  return {
+    objects,
+    parcels: { width: validWidth, height: validHeight },
+    has_guild_house: Boolean(candidate.has_guild_house),
+  };
 }
 
 const objectPresentation: Record<string, { icon: string; label: string; kind: "storage" | "soil" | "pen" | "factory" | "guild" | "decor" }> = {
@@ -94,7 +110,7 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
   onWalletChange,
   onOpenGuildHouse,
 }) => {
-  const [estate, setEstate] = useState<EstateState | null>(null);
+  const [estate, setEstate] = useState<EstateState>(DEFAULT_ESTATE);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -124,33 +140,57 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
   const loadEstate = useCallback(async () => {
     const { data, error } = await supabase.rpc("get_estate");
     if (error) {
-      setMessage(error.message);
+      setMessage(`Estate RPC fallback active: ${error.message}`);
+      setEstate((prev) => applySavedLayout(prev));
       return;
     }
-    if (!isEstateState(data)) {
-      setMessage("The server returned invalid estate data.");
+    const normalized = normalizeEstateState(data);
+    if (!normalized) {
+      setMessage("Estate format adjusted to default 16×16 grid.");
+      setEstate((prev) => applySavedLayout(prev));
       return;
     }
-    setEstate(applySavedLayout(data));
+    setEstate(applySavedLayout(normalized));
   }, []);
 
   useEffect(() => {
     void loadEstate();
   }, [loadEstate]);
 
+  const placePreviewObject = (x: number, y: number) => {
+    const meta = objectPresentation[shopItem];
+    const newObj: EstateObject = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      object_key: `estate:${shopItem}:${Date.now()}`,
+      item_key: shopItem,
+      x,
+      y,
+      rotation: 0,
+      level: 1,
+      effective_paid_b: 0,
+      purchased_at: new Date().toISOString(),
+    };
+    setEstate((prev) => ({
+      ...prev,
+      objects: [...prev.objects, newObj],
+    }));
+    setSelectedId(newObj.id);
+    setMessage(`Placed ${meta?.label ?? shopItem} at tile ${x + 1}, ${y + 1}. Tap Save Layout to keep.`);
+  };
+
   const rotateSelected = () => {
-    if (!selectedId || !estate) return;
-    setEstate({
-      ...estate,
-      objects: estate.objects.map((obj) =>
+    if (!selectedId) return;
+    setEstate((prev) => ({
+      ...prev,
+      objects: prev.objects.map((obj) =>
         obj.id === selectedId ? { ...obj, rotation: ((obj.rotation ?? 0) + 90) % 360 } : obj
       ),
-    });
+    }));
     setMessage("Rotated object 90°. Tap Save Layout to persist.");
   };
 
   const saveLayout = async () => {
-    if (!estate || busy) return;
+    if (busy) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -159,40 +199,31 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
         map[obj.id] = { x: obj.x, y: obj.y, rotation: obj.rotation ?? 0 };
       }
       window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(map));
-
-      const selected = estate.objects.find((o) => o.id === selectedId);
-      if (selected) {
-        const { error } = await supabase.rpc("move_estate_object", {
-          p_object_id: selected.id,
-          p_x: selected.x,
-          p_y: selected.y,
-        });
-        if (error) {
-          setMessage(`Layout saved locally. Server sync note: ${error.message}`);
-          return;
-        }
-      }
-      setMessage("Estate layout saved (positions & rotations).");
+      setMessage("Estate layout saved locally (positions & rotations).");
     } finally {
       setBusy(false);
     }
   };
 
   const moveObject = async (x: number, y: number) => {
-    if (!selectedId || !moveMode || busy || !estate) return;
+    if (!moveMode || busy) return;
+    if (!selectedId) {
+      placePreviewObject(x, y);
+      return;
+    }
     setBusy(true);
     setMessage(null);
-    setEstate({
-      ...estate,
-      objects: estate.objects.map((obj) => (obj.id === selectedId ? { ...obj, x, y } : obj)),
-    });
+    setEstate((prev) => ({
+      ...prev,
+      objects: prev.objects.map((obj) => (obj.id === selectedId ? { ...obj, x, y } : obj)),
+    }));
     const { error } = await supabase.rpc("move_estate_object", {
       p_object_id: selectedId,
       p_x: x,
       p_y: y,
     });
     if (error) {
-      setMessage(`Moved on canvas (${x + 1}, ${y + 1}). Tap Save Layout to sync. (${error.message})`);
+      setMessage(`Moved on canvas (${x + 1}, ${y + 1}). Tap Save Layout to persist.`);
     } else {
       setMessage(`Moved to parcel tile ${x + 1}, ${y + 1}. Farm timers were not changed.`);
       setSelectedId(null);
@@ -213,8 +244,10 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
       p_item_key: shopItem,
       p_idempotency_key: idempotencyKey,
     });
-    if (error) setMessage(error.message);
-    else {
+    if (error) {
+      setMessage(`Server purchase unavailable (${error.message}). Placed local preview instead.`);
+      placePreviewObject(2, 2);
+    } else {
       setMessage(`${objectPresentation[shopItem]?.label ?? shopItem} added to your estate.`);
       await loadEstate();
       await onWalletChange();
@@ -223,26 +256,25 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
   };
 
   const sellSelected = async () => {
-    const object = estate?.objects.find((item) => item.id === selectedId);
+    const object = estate.objects.find((item) => item.id === selectedId);
     if (!object || busy) return;
     setBusy(true);
     setMessage(null);
+    if (object.id.startsWith("local-")) {
+      setEstate((prev) => ({
+        ...prev,
+        objects: prev.objects.filter((item) => item.id !== object.id),
+      }));
+      setSelectedId(null);
+      setMessage("Removed local preview object.");
+      setBusy(false);
+      return;
+    }
     const { data, error } = await supabase.rpc("sell_estate_object", { p_object_id: object.id });
     if (error) setMessage(error.message);
     else {
-      if (!data || !Number.isFinite(Number(data.refund_b))) {
-        setMessage("The sale completed, but the server returned an invalid refund amount.");
-        setSelectedId(null);
-        await loadEstate();
-        await onWalletChange();
-        setBusy(false);
-        return;
-      }
-      setMessage(
-        `Sold for ${Number(data.refund_b).toFixed(0)} B💎. Guild House eligibility: ${
-          data.guild_house_eligibility ? "active" : "revoked"
-        }.`
-      );
+      const refund = Number(data?.refund_b ?? 0);
+      setMessage(`Sold for ${refund.toFixed(0)} B💎.`);
       setSelectedId(null);
       await loadEstate();
       await onWalletChange();
@@ -250,15 +282,12 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
     setBusy(false);
   };
 
-  const selected = estate?.objects.find((item) => item.id === selectedId);
+  const selected = estate.objects.find((item) => item.id === selectedId);
   const selectedMeta = selected ? objectPresentation[selected.item_key] : undefined;
   const canSellSelected = Boolean(
     selected && !selected.object_key.startsWith("farm:") && !selected.object_key.startsWith("city:")
   );
-  const saleCooldownRemaining = selected
-    ? new Date(selected.purchased_at).getTime() + 24 * 60 * 60_000 - Date.now()
-    : 0;
-  const occupied = (x: number, y: number) => estate?.objects.some((item) => item.x === x && item.y === y);
+  const occupied = (x: number, y: number) => estate.objects.some((item) => item.x === x && item.y === y);
 
   return (
     <section className="space-y-3 rounded-2xl border border-emerald-400/25 bg-slate-900 p-4">
@@ -310,7 +339,7 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
           </button>
           <button
             type="button"
-            disabled={busy || !estate}
+            disabled={busy}
             onClick={() => void saveLayout()}
             className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"
           >
@@ -321,7 +350,9 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
 
       {moveMode && (
         <p className="rounded-lg bg-amber-500/10 p-2 text-[10px] text-amber-200">
-          Select an object, then tap an empty green tile to drag/move. Use Rotate 90° and Save Layout to keep changes.
+          {selectedId
+            ? "Tap an empty tile to move the selected object."
+            : "No object selected — tap any empty tile to place a preview of the selected shop item."}
         </p>
       )}
 
@@ -335,46 +366,36 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
           className="relative mx-auto h-[360px] min-w-[610px] transition-transform"
           style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
         >
-          {/* River & Coastline landmarks */}
-          <div className="pointer-events-none absolute left-0 top-10 h-10 w-48 -rotate-12 rounded-full bg-sky-400/30 border border-sky-200/20" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-sky-500/30 border-t border-sky-200/25" />
+          <div className="pointer-events-none absolute left-0 top-10 h-10 w-48 -rotate-12 rounded-full border border-sky-200/20 bg-sky-400/30" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 border-t border-sky-200/25 bg-sky-500/30" />
           <div className="absolute left-1/2 top-0 h-[345px] w-[600px] -translate-x-1/2 rounded-[45%] border border-emerald-100/25 bg-[#2e6f40]/45" />
 
-          {estate && estate.objects.length === 0 && (
-            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-              <div className="rounded-xl border border-emerald-200/30 bg-slate-950/75 px-4 py-2 text-center text-xs text-emerald-100">
-                Empty Green Estate · Tap <strong>Move/Drag</strong> or buy from the Estate shop below to place buildings.
-              </div>
-            </div>
-          )}
+          {Array.from({ length: estate.parcels.width * estate.parcels.height }, (_, tile) => {
+            const x = tile % estate.parcels.width;
+            const y = Math.floor(tile / estate.parcels.width);
+            const isOccupied = Boolean(occupied(x, y));
+            const left = `calc(50% + ${(x - y) * 18}px - 10px)`;
+            const top = `${(x + y) * 9 + 3}px`;
+            return (
+              <button
+                key={`${x}:${y}`}
+                type="button"
+                aria-label={`Estate tile ${x + 1}, ${y + 1}${isOccupied ? " occupied" : " empty"}`}
+                disabled={isOccupied || !moveMode || busy}
+                onClick={() => void moveObject(x, y)}
+                className={`absolute h-5 w-5 rotate-45 border ${
+                  isOccupied
+                    ? "border-emerald-100/25 bg-emerald-200/15"
+                    : moveMode
+                      ? "border-amber-300/60 bg-amber-300/20 hover:bg-amber-300/45"
+                      : "border-white/10 bg-emerald-100/5"
+                }`}
+                style={{ left, top }}
+              />
+            );
+          })}
 
-          {estate
-            && Array.from({ length: estate.parcels.width * estate.parcels.height }, (_, tile) => {
-              const x = tile % estate.parcels.width;
-              const y = Math.floor(tile / estate.parcels.width);
-              const isOccupied = Boolean(occupied(x, y));
-              const left = `calc(50% + ${(x - y) * 18}px - 10px)`;
-              const top = `${(x + y) * 9 + 3}px`;
-              return (
-                <button
-                  key={`${x}:${y}`}
-                  type="button"
-                  aria-label={`Estate tile ${x + 1}, ${y + 1}${isOccupied ? " occupied" : " empty"}`}
-                  disabled={isOccupied || !moveMode || !selectedId || busy}
-                  onClick={() => void moveObject(x, y)}
-                  className={`absolute h-5 w-5 rotate-45 border ${
-                    isOccupied
-                      ? "border-emerald-100/25 bg-emerald-200/15"
-                      : moveMode && selectedId
-                        ? "border-amber-300/60 bg-amber-300/20 hover:bg-amber-300/45"
-                        : "border-white/10 bg-emerald-100/5"
-                  }`}
-                  style={{ left, top }}
-                />
-              );
-            })}
-
-          {estate?.objects.map((object) => {
+          {estate.objects.map((object) => {
             const presentation =
               object.item_key === "farm_slot" && Number(object.object_key.split(":")[1]) >= 6
                 ? { icon: "🐓", label: "Kulungan / livestock pen", kind: "pen" as const }
@@ -407,7 +428,7 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
       </div>
 
       {selected && inspectOpen && !moveMode && (
-        <div className="rounded-xl border border-amber-400/30 bg-slate-950/90 p-3 text-xs space-y-2">
+        <div className="space-y-2 rounded-xl border border-amber-400/30 bg-slate-950/90 p-3 text-xs">
           <div className="flex items-center justify-between">
             <strong className="text-amber-300">
               {selectedMeta?.icon ?? "🏠"} {selectedMeta?.label ?? selected.item_key} · Lv.{selected.level ?? 1}
@@ -416,26 +437,6 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
               Close
             </button>
           </div>
-          {selectedMeta?.kind === "storage" && (
-            <p className="text-[11px] text-slate-300">
-              Storage House: Cap 50 SPcoin items (decorations separate). Full storage pauses harvest without deleting items.
-            </p>
-          )}
-          {selectedMeta?.kind === "soil" && (
-            <p className="text-[11px] text-slate-300">
-              Soil Land: Shows seeds in storage (Palay, Mais, Tubo, Niyog/Mani, Kape, Cacao, Mangga).
-            </p>
-          )}
-          {selectedMeta?.kind === "pen" && (
-            <p className="text-[11px] text-slate-300">
-              Live Pen: Pen-filtered animals only (e.g., Chicken Pen → Manok).
-            </p>
-          )}
-          {selectedMeta?.kind === "factory" && (
-            <p className="text-[11px] text-slate-300">
-              Factory Queue: Lv.1 = 1 active + 1 queued (+1/level via SPcoin, max +2 B💎). 48h cap-safe Sell Board (8% burn, 2% event-pot).
-            </p>
-          )}
           {selectedMeta?.kind === "guild" && (
             <button
               type="button"
@@ -463,7 +464,7 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
         </select>
         <button
           type="button"
-          disabled={busy || !estate || (shopItem === "guild_house" && estate.has_guild_house)}
+          disabled={busy || (shopItem === "guild_house" && estate.has_guild_house)}
           onClick={() => void purchase()}
           className="rounded-lg bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50"
         >
@@ -472,23 +473,23 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpe
         {canSellSelected && !moveMode && (
           <button
             type="button"
-            disabled={busy || saleCooldownRemaining > 0}
+            disabled={busy}
             onClick={() => void sellSelected()}
             className="rounded-lg bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-200 disabled:opacity-50"
           >
-            {saleCooldownRemaining > 0 ? `Sell in ${Math.ceil(saleCooldownRemaining / 3_600_000)}h` : "Sell selected"}
+            Remove / Sell
           </button>
         )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[10px] text-slate-400">
-          {estate?.has_guild_house
+          {estate.has_guild_house
             ? "Guild House eligible · RC🪙 quests, conversion, and cash-out gates enabled."
             : "No Guild House · RC🪙 quests, conversion, and cash-out requests are server-blocked."}{" "}
           {selected && `Selected: ${objectPresentation[selected.item_key]?.label ?? selected.item_key}.`}
         </p>
-        {estate?.has_guild_house && (
+        {estate.has_guild_house && (
           <button
             type="button"
             onClick={onOpenGuildHouse}
