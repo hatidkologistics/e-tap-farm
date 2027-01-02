@@ -18,10 +18,8 @@ export const LayoutHUD: React.FC<Props> = ({
   onSelectTab,
 }) => {
   const tabs = [
-    "farm",
     "estate",
     "guild",
-    "city",
     "market",
     "events",
     "wallet",
@@ -37,9 +35,18 @@ export const LayoutHUD: React.FC<Props> = ({
       </summary>
       <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-slate-700 bg-slate-900 p-3 shadow-2xl">
         <div className="mb-3 grid grid-cols-3 gap-2 text-[10px]">
-          <div className="rounded-lg bg-slate-950 p-2"><span className="text-slate-400">Coin</span><strong className="mt-0.5 block text-amber-400">{coins.toFixed(0)}</strong></div>
-          <div className="rounded-lg bg-slate-950 p-2"><span className="text-slate-400">RC🪙</span><strong className="mt-0.5 block text-emerald-400">{rewardCredits.toFixed(2)}</strong></div>
-          <div className="rounded-lg bg-slate-950 p-2"><span className="text-slate-400">B💎</span><strong className="mt-0.5 block text-sky-400">{bTokens.toFixed(0)}</strong></div>
+          <div className="rounded-lg bg-slate-950 p-2">
+            <span className="text-slate-400">SPcoin</span>
+            <strong className="mt-0.5 block text-amber-400">{coins.toFixed(0)}</strong>
+          </div>
+          <div className="rounded-lg bg-slate-950 p-2">
+            <span className="text-slate-400">RC🪙</span>
+            <strong className="mt-0.5 block text-emerald-400">{rewardCredits.toFixed(2)}</strong>
+          </div>
+          <div className="rounded-lg bg-slate-950 p-2">
+            <span className="text-slate-400">B💎</span>
+            <strong className="mt-0.5 block text-sky-400">{bTokens.toFixed(0)}</strong>
+          </div>
         </div>
         <nav className="grid grid-cols-2 gap-1.5 text-xs" aria-label="Game views">
           {tabs.map((t) => (
