@@ -313,10 +313,10 @@ export const FarmPage: React.FC = () => {
     && now < new Date(selectedSlot.cycle_expires_at).getTime());
 
   return (
-    <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
+    <section className="mx-auto min-h-[calc(100dvh-5rem)] max-w-5xl space-y-3 sm:rounded-2xl sm:border sm:border-slate-800 sm:bg-slate-900 sm:p-4">
       <div>
-        <h2 className="font-bold text-amber-300">Farmstead</h2>
-        <p className="mt-1 text-xs text-slate-400">Farm plots and Kulungan share the isometric estate above. Tap a slot for its action sheet; dragging a seed onto an open plot remains a shortcut.</p>
+        <h2 className="font-bold text-amber-300">Farm</h2>
+        <p className="mt-1 text-xs text-slate-400">Tap a slot for its action sheet; dragging a seed onto an open plot remains a shortcut.</p>
         <p className="mt-1 text-[10px] text-slate-500">Each plot holds 4–6 seeds, each pen holds 1–3 animals. Capacity grows at levels 3 and 5. Season length: {CYCLE_DAYS} days.</p>
       </div>
       <div className="flex items-center gap-2">

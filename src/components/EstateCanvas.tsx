@@ -68,7 +68,7 @@ const shopItems = [
   { key: "cold_storage", label: "Cold Storage · 2,000 B💎" },
 ];
 
-export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void> }> = ({ onWalletChange }) => {
+export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void>; onOpenGuildHouse: () => void }> = ({ onWalletChange, onOpenGuildHouse }) => {
   const [estate, setEstate] = useState<EstateState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState(false);
@@ -167,7 +167,7 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void> }> = (
     <section className="space-y-3 rounded-2xl border border-sky-400/20 bg-slate-900 p-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-bold text-sky-200">Unified Isometric Estate</h2>
+          <h2 className="font-bold text-sky-200">Estate</h2>
           <p className="mt-1 text-[10px] text-slate-400">Farm plots, Kulungan, city buildings, and expanded 16×16 land share one server-saved parcel map.</p>
         </div>
         <div className="flex gap-1.5">
@@ -215,7 +215,10 @@ export const EstateCanvas: React.FC<{ onWalletChange: () => Promise<void> }> = (
         <button type="button" disabled={busy || !estate || (shopItem === "guild_house" && estate.has_guild_house)} onClick={() => void purchase()} className="rounded-lg bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50">Purchase</button>
         {canSellSelected && !moveMode && <button type="button" disabled={busy || saleCooldownRemaining > 0} onClick={() => void sellSelected()} className="rounded-lg bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-200 disabled:opacity-50">{saleCooldownRemaining > 0 ? `Sell in ${Math.ceil(saleCooldownRemaining / 3_600_000)}h` : "Sell selected"}</button>}
       </div>
-      <p className="text-[10px] text-slate-400">{estate?.has_guild_house ? "Guild House eligible · RC🪙 quests, conversion, and cash-out gates enabled." : "No Guild House · RC🪙 quests, conversion, and cash-out requests are server-blocked."} {selected && `Selected: ${objectPresentation[selected.item_key]?.label ?? selected.item_key}.`}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[10px] text-slate-400">{estate?.has_guild_house ? "Guild House eligible · RC🪙 quests, conversion, and cash-out gates enabled." : "No Guild House · RC🪙 quests, conversion, and cash-out requests are server-blocked."} {selected && `Selected: ${objectPresentation[selected.item_key]?.label ?? selected.item_key}.`}</p>
+        {estate?.has_guild_house && <button type="button" onClick={onOpenGuildHouse} className="rounded-lg bg-violet-500 px-3 py-2 text-xs font-bold text-slate-950">Enter Guild House</button>}
+      </div>
       {message && <p role="status" className="text-xs text-amber-200">{message}</p>}
     </section>
   );

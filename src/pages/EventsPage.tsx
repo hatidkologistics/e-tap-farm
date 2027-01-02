@@ -1,8 +1,7 @@
 import React, { useState } from "react";
 import { supabase } from "../lib/supabase";
-import { PvpSprint } from "../components/PvpSprint";
 
-export const EventsPage: React.FC<{ onWalletChange: () => Promise<void> }> = ({ onWalletChange }) => {
+export const EventsPage: React.FC = () => {
   const [campaignTitle, setCampaignTitle] = useState("");
   const [creativeUrl, setCreativeUrl] = useState("");
   const [submissionStatus, setSubmissionStatus] = useState<string | null>(null);
@@ -29,7 +28,6 @@ export const EventsPage: React.FC<{ onWalletChange: () => Promise<void> }> = ({ 
         <h2 className="font-bold text-amber-300">Weekly & Season Events</h2>
         <p className="text-xs text-slate-400">Sponsor pots split: 60% reward pool, 25% app revenue, 15% operating reserve & fee buffer.</p>
       </section>
-      <PvpSprint onWalletChange={onWalletChange} />
       <form onSubmit={submitCampaign} className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900 p-4">
         <h2 className="font-bold text-amber-300">Submit an Ad or Promotion</h2>
         <p className="text-[10px] text-slate-400">Submissions remain pending until reviewed. An optional creative must be an HTTPS or HTTP URL.</p>

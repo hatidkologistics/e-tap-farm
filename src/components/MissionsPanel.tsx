@@ -46,13 +46,12 @@ export const MissionsPanel: React.FC = () => {
   };
 
   return (
-    <details className="group rounded-xl border border-slate-800 bg-slate-900">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs">
+    <details className="group relative">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-full border border-slate-700 bg-slate-900/95 px-3 py-2 text-[10px] shadow-lg">
         <span className="font-bold text-amber-300">🎯 Missions</span>
-        <span className="text-[10px] text-slate-400">{loading ? "Updating…" : `${missions.filter((mission) => mission.progress >= mission.target && !mission.claimed).length} ready · ${missions.length} total`}</span>
-        <span className="text-slate-400 transition group-open:rotate-180">⌄</span>
+        <span className="text-slate-400">{missions.filter((mission) => mission.progress >= mission.target && !mission.claimed).length} ready</span>
       </summary>
-      <section className="space-y-3 border-t border-slate-800 p-3">
+      <section className="absolute bottom-full left-0 mb-2 max-h-[70vh] w-[min(26rem,calc(100vw-1.5rem))] space-y-3 overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-3 shadow-2xl">
         <p className="text-[10px] text-slate-400">Daily, City, and UTC 7-day cycle objectives award soft points, character XP, and energy only.</p>
         {loading ? <p className="text-xs text-slate-400">Loading missions…</p> : error && missions.length === 0 ? (
           <p role="status" className="text-xs text-rose-300">Missions unavailable: {error}</p>
