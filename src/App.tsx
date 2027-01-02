@@ -9,8 +9,6 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { LayoutHUD } from "./components/LayoutHUD";
 import { CharacterHeader } from "./components/CharacterHeader";
 import { LiveChatBox } from "./components/LiveChatBox";
-import { FarmPage } from "./pages/FarmPage";
-import { CityPage } from "./pages/CityPage";
 import { MarketPage } from "./pages/MarketPage";
 import { EventsPage } from "./pages/EventsPage";
 import { WalletPage } from "./pages/WalletPage";
@@ -43,7 +41,7 @@ export default function App() {
   const [isAuthed, setIsAuthed] = useState(false);
   const [adminAccess, setAdminAccess] = useState(false);
   const [profile, setProfile] = useState<{ username: string; role: string } | null>(null);
-  const [tab, setTab] = useState("farm");
+  const [tab, setTab] = useState("estate");
   const [musicMode, setMusicMode] = useState<MusicMode>("game_bgm");
   const [wallet, setWallet] = useState({ coins: 0, reward_credits: 0, b_tokens: 0 });
   const [latestUpdate, setLatestUpdate] = useState<AppUpdate | null>(null);
@@ -60,7 +58,7 @@ export default function App() {
     const currentProfile = authData.user && prof?.id === authData.user.id ? prof : null;
     const authorizedAdmin = isSuperAdmin(currentProfile);
     setAdminAccess(authorizedAdmin);
-    if (!authorizedAdmin) setTab((current) => current === "admin" ? "farm" : current);
+    if (!authorizedAdmin) setTab((current) => (current === "admin" ? "estate" : current));
     setProfile(currentProfile ? { username: currentProfile.username, role: currentProfile.role } : null);
     if (currentProfile) {
       await refreshWallet();
@@ -83,7 +81,7 @@ export default function App() {
       setIsAuthed(authed);
       setAdminAccess(false);
       setProfile(null);
-      setTab("farm");
+      setTab("estate");
       if (hydrateTimer !== null) window.clearTimeout(hydrateTimer);
       if (authed) hydrateTimer = window.setTimeout(() => { void hydrateUser(); }, 0);
     });
@@ -141,8 +139,13 @@ export default function App() {
 
   const showUpdate =
     latestUpdate && (latestUpdate.is_mandatory || dismissedVersion !== latestUpdate.version_code);
+
   const navigate = (nextTab: string) => {
     if (nextTab === "admin" && !adminAccess) return;
+    if (nextTab === "farm" || nextTab === "city" || nextTab === "livestock") {
+      setTab("estate");
+      return;
+    }
     setTab(nextTab);
   };
 
@@ -151,7 +154,11 @@ export default function App() {
       <header className="fixed inset-x-0 top-0 z-40 flex h-14 items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/95 px-3 backdrop-blur">
         <div className="flex min-w-0 items-center gap-2">
           <h1 className="shrink-0 text-sm font-extrabold text-amber-400">E-TAP FARM</h1>
-          {adminAccess && <span className="hidden rounded bg-amber-500/20 px-2 py-0.5 text-[9px] text-amber-300 sm:inline">SUPER ADMIN</span>}
+          {adminAccess && (
+            <span className="hidden rounded bg-amber-500/20 px-2 py-0.5 text-[9px] text-amber-300 sm:inline">
+              SUPER ADMIN
+            </span>
+          )}
           <CharacterHeader
             username={profile?.username ?? "Farmer"}
             role={profile?.role ?? "player"}
@@ -187,11 +194,19 @@ export default function App() {
         </div>
       )}
 
-      <main className={tab === "farm" ? "min-h-dvh px-2 pb-20 pt-16" : "mx-auto min-h-dvh max-w-5xl space-y-4 px-3 pb-20 pt-20 sm:px-5"}>
-        {tab === "farm" && <FarmPage />}
-        {tab === "estate" && <EstateCanvas onWalletChange={refreshWallet} onOpenGuildHouse={() => navigate("guild")} />}
-        {tab === "guild" && <GuildHousePage onWalletChange={refreshWallet} onOpenEstate={() => navigate("estate")} />}
-        {tab === "city" && <CityPage />}
+      <main
+        className={
+          tab === "estate"
+            ? "min-h-dvh px-2 pb-20 pt-16"
+            : "mx-auto min-h-dvh max-w-5xl space-y-4 px-3 pb-20 pt-20 sm:px-5"
+        }
+      >
+        {tab === "estate" && (
+          <EstateCanvas onWalletChange={refreshWallet} onOpenGuildHouse={() => navigate("guild")} />
+        )}
+        {tab === "guild" && (
+          <GuildHousePage onWalletChange={refreshWallet} onOpenEstate={() => navigate("estate")} />
+        )}
         {tab === "market" && <MarketPage />}
         {tab === "events" && <EventsPage />}
         {tab === "wallet" && <WalletPage onWalletChange={refreshWallet} />}
